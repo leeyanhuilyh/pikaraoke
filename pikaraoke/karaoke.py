@@ -37,6 +37,7 @@ from pikaraoke.lib.queue_manager import QueueManager
 from pikaraoke.lib.song_manager import SongManager
 from pikaraoke.lib.sound_manager import SoundManager
 from pikaraoke.lib.url_prefix import append_base_path_to_url
+from pikaraoke.lib.vocal_separator import BEFORE_PLAY, OFF, VocalSeparator
 from pikaraoke.lib.youtube_dl import get_youtubedl_version, upgrade_youtubedl
 from pikaraoke.version import __version__ as VERSION
 
@@ -68,6 +69,9 @@ class Karaoke:
     play_history: PlayHistoryManager
 
     now_playing_notification: str | None = None
+    # Title of the song being separated ahead of playback, shown on the splash
+    # screen. Separate from now_playing, which is empty until playback starts.
+    separating_title: str | None = None
     volume: float
 
     qr_code_path: str | None = None
@@ -234,12 +238,19 @@ class Karaoke:
 
         # Initialize database, scanner, and song manager (startup runs at end of __init__)
         self.db = KaraokeDatabase()
+        self.vocal_separator = VocalSeparator(
+            events=self.events,
+            preferences=self.preferences,
+            songs_dir=self.download_path,
+        )
+        self.vocal_separator.start()
         self.song_manager = SongManager(
             self.download_path,
             db=self.db,
             events=self.events,
             # Preference attributes are set on self by PreferenceManager.load().
             get_title_tidy=lambda: self.enable_title_tidy,  # pylint: disable=no-member
+            vocal_separator=self.vocal_separator,
         )
         self._scanner = LibraryScanner(self.db)
         self._sync_lock = threading.Lock()
@@ -262,6 +273,7 @@ class Karaoke:
             streaming_format=self.streaming_format,
             base_path=self.url_base_path,
             is_transpose_enabled=self.is_transpose_enabled,
+            vocal_separator=self.vocal_separator,
         )
 
         # Event bridging: the coordinator wires manager events to the UI (SocketIO/notifications).
@@ -281,6 +293,11 @@ class Karaoke:
         self._relay_to_browser("play_logged")
         self.events.on("skip_requested", lambda: self.playback_controller.skip(False))
         self.events.on("song_downloaded", self.register_downloaded_song)
+        self.events.on("song_enqueued", self.separate_queued_song)
+        # A song separated in the background may already be playing, and this
+        # is what turns its vocals button on.
+        self.events.on("vocals_separated", lambda *_: self.update_now_playing_socket())
+        self.events.on("vocals_separating", lambda *_: self.update_now_playing_socket())
         self._relay_to_browser("sync_started")
         self._relay_to_browser("sync_finished")
 
@@ -315,6 +332,7 @@ class Karaoke:
             download_path=self.download_path,
             youtubedl_proxy=self.youtubedl_proxy,
             additional_ytdl_args=self.additional_ytdl_args,
+            vocal_separator=self.vocal_separator,
         )
         self.download_manager.start()
 
@@ -580,13 +598,39 @@ class Karaoke:
             to a track with no segment at the current position stalls it
             with no way to recover, so this declines rather than risk that.
         """
-        if not self.playback_controller.prepare_pitch_switch(semitones):
+        pc = self.playback_controller
+        if not pc.prepare_switch(semitones, pc.now_playing_vocals):
             # MSG: Message shown when a key change couldn't be prepared in time
             self.log_and_send(_("Still preparing that key, try again in a moment"), "warning")
             return False
         self.playback_controller.now_playing_transpose = semitones
         # MSG: Message shown after a key change that didn't need to restart the song
         self.log_and_send(_("Changed key to %s semitones") % semitones)
+        self.events.emit("now_playing_update")
+        return True
+
+    def set_vocals(self, vocals_on: bool) -> bool:
+        """Switch the current song's vocals on or off without restarting playback.
+
+        Returns:
+            True if the switch was made, False if this song can't switch (yet).
+        """
+        pc = self.playback_controller
+        # The second check refuses too: while the vocals-off track is still
+        # catching up with the playhead, switching to it would stall the player.
+        if not pc.can_switch_vocals(vocals_on) or not pc.prepare_switch(
+            pc.now_playing_transpose, vocals_on
+        ):
+            # MSG: Message shown when the vocals button is used before the song's vocals have been separated
+            self.log_and_send(_("Vocals can't be switched for this song yet"), "danger")
+            return False
+        pc.now_playing_vocals = vocals_on
+        if vocals_on:
+            # MSG: Message shown after the song's vocals are switched back on
+            self.log_and_send(_("Vocals on"))
+        else:
+            # MSG: Message shown after the song's vocals are switched off
+            self.log_and_send(_("Vocals off"))
         self.events.emit("now_playing_update")
         return True
 
@@ -670,6 +714,7 @@ class Karaoke:
             "up_next": next_song["title"] if next_song else None,
             "next_user": next_song["user"] if next_song else None,
             "volume": self.volume,
+            "separating": self.separating_title,
             # The splash screen never reloads, so the session name rides this
             # payload rather than being rendered once at page load.
             "session_name": self.play_history.get_current_session_name(),
@@ -693,6 +738,38 @@ class Karaoke:
         """Emit now_playing state change via SocketIO."""
         if self.socketio:
             self.socketio.emit("now_playing", self.get_now_playing(), namespace="/")
+
+    def separate_queued_song(self, song_path: str) -> None:
+        """Start separating a song as it is queued, so it is usually done by its turn.
+
+        Covers songs that were already in the library, which never pass through
+        the download path. Both non-off modes do this: before_play still blocks
+        at play time, but only for whatever the queue hasn't finished by then.
+        """
+        if self.vocal_separator.mode != OFF:
+            self.vocal_separator.queue_separation(song_path)
+
+    def prepare_vocals(self, song_path: str) -> None:
+        """Get a song's vocal separation going ahead of everything else, as it's about to play.
+
+        In before_play mode, also hold playback until separation has a head
+        start, so vocals can be switched off from the first bar. That takes
+        seconds, not the whole song: separation runs faster than playback, so
+        from there the vocals-off track stays ahead on its own.
+        """
+        separator = self.vocal_separator
+        if separator.mode == OFF or separator.cached_track(song_path):
+            return
+        separator.prioritize(song_path)
+        if separator.mode != BEFORE_PLAY:
+            return
+        self.separating_title = self.song_manager.display_name_from_path(song_path)
+        self.update_now_playing_socket()
+        try:
+            separator.wait_for_head_start(song_path)
+        finally:
+            self.separating_title = None
+            self.update_now_playing_socket()
 
     def register_downloaded_song(self, song_path: str, youtube_id: str | None) -> None:
         """Add a finished download to the library, then announce it to browsers.
@@ -743,6 +820,7 @@ class Karaoke:
                             self.playback_controller.claim(song["file"])
                     if not song:
                         continue
+                    self.prepare_vocals(song["file"])
                     result = self.playback_controller.play_file(
                         song["file"], song["user"], song["semitones"]
                     )

@@ -336,3 +336,65 @@ class TestBuildFfmpegCmd:
         assert "rubberband=pitch=1.259" in args
         assert "pitchq=speed" in args
         assert "asetrate" not in args
+
+
+class TestAudioOnlyAlternateSource:
+    """The vocals-removed rendition is the same command over a different audio file."""
+
+    def _args(self, **kwargs):
+        return build_audio_only_ffmpeg_cmd(
+            _make_fr(file_path="/songs/track.mp4"),
+            0,
+            "/tmp/out.m3u8",
+            "/tmp/out_%03d.m4s",
+            "out_init.mp4",
+            **kwargs,
+        ).get_args()
+
+    def test_reads_the_alternate_source_instead_of_the_song(self):
+        args = self._args(audio_source="/songs/.stems/abc.no_vocals.mp3")
+
+        inputs = [args[i + 1] for i, a in enumerate(args) if a == "-i"]
+        assert inputs == ["/songs/.stems/abc.no_vocals.mp3"]
+
+    def test_reads_the_song_by_default(self):
+        args = self._args()
+
+        inputs = [args[i + 1] for i, a in enumerate(args) if a == "-i"]
+        assert inputs == ["/songs/track.mp4"]
+
+    def test_still_pitch_shifts_the_alternate_source(self):
+        """A pitch change with vocals off has to stay off, and stay in the new key."""
+        args = build_audio_only_ffmpeg_cmd(
+            _make_fr(),
+            3,
+            "/tmp/out.m3u8",
+            "/tmp/out_%03d.m4s",
+            "out_init.mp4",
+            audio_source="/songs/.stems/abc.no_vocals.mp3",
+        ).get_args()
+
+        assert "asetrate" in args[args.index("-filter_complex") + 1]
+
+
+class TestAudioOnlyFromStdin:
+    """A vocals-off rendition reading a track that is still being separated."""
+
+    def _args(self, **kwargs):
+        return build_audio_only_ffmpeg_cmd(
+            _make_fr(), 0, "/tmp/out.m3u8", "/tmp/out_%03d.m4s", "out_init.mp4", **kwargs
+        ).get_args()
+
+    def test_reads_raw_pcm_from_stdin(self):
+        args = self._args(audio_from_stdin=True)
+
+        i = args.index("-i")
+        assert args[i + 1] == "pipe:"
+        assert args[args.index("-f") + 1] == "s16le"
+        assert "/songs/track.mp4" not in args
+
+    def test_never_prints_progress_nobody_reads(self):
+        """A long-running rendition's progress line would fill its unread pipe and freeze it."""
+        args = self._args()
+        assert "-nostats" in args
+        assert args[args.index("-loglevel") + 1] == "error"

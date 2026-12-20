@@ -457,7 +457,7 @@ class TestFastTranspose:
         k = mock_karaoke_with_songs
         self._start_playing(k)
         k.playback_controller.now_playing_transpose = 0
-        k.playback_controller.prepare_pitch_switch = lambda semitones: False
+        k.playback_controller.prepare_switch = lambda semitones, vocals_on: False
 
         result = k.fast_transpose(3)
 
@@ -468,7 +468,7 @@ class TestFastTranspose:
     def test_declining_does_not_emit_now_playing_update(self, mock_karaoke_with_songs):
         k = mock_karaoke_with_songs
         self._start_playing(k)
-        k.playback_controller.prepare_pitch_switch = lambda semitones: False
+        k.playback_controller.prepare_switch = lambda semitones, vocals_on: False
         emitted = []
         k.events.on("now_playing_update", lambda: emitted.append(True))
 
