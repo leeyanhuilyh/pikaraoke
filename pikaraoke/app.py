@@ -29,7 +29,12 @@ from pikaraoke.lib.browser import Browser
 from pikaraoke.lib.current_app import get_karaoke_instance, is_admin
 from pikaraoke.lib.ffmpeg import is_ffmpeg_installed
 from pikaraoke.lib.file_resolver import delete_tmp_dir
-from pikaraoke.lib.get_platform import get_platform, has_js_runtime, is_windows
+from pikaraoke.lib.get_platform import (
+    get_platform,
+    has_js_runtime,
+    is_frozen,
+    is_windows,
+)
 from pikaraoke.lib.song_manager import SongManager
 from pikaraoke.lib.url_prefix import BasePathMiddleware
 from pikaraoke.lib.youtube_dl import upgrade_youtubedl
@@ -190,6 +195,8 @@ def compile_translations() -> None:
     Uses _stdlib_subprocess_run (saved before monkey patching) because this runs
     before the gevent event loop is active — the patched version deadlocks here.
     """
+    if is_frozen():
+        return  # The standalone build ships its catalogs compiled
     translations_dir = Path(__file__).parent / "translations"
     if not translations_dir.exists():
         return

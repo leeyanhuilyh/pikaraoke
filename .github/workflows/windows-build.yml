@@ -1,0 +1,51 @@
+name: Windows Standalone Build
+
+# Builds dist\PiKaraoke, a folder that runs on Windows with nothing installed.
+# Each run bundles the newest yt-dlp.
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+    - build_scripts/pyinstaller/**
+    - .github/workflows/windows-build.yml
+
+permissions:
+  contents: write  # attach the zip to a release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    name: Windows Standalone Build
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+
+    - name: Install uv
+      # setup-uv stopped publishing moving major tags at v8, so pin the exact version.
+      uses: astral-sh/setup-uv@v9.0.0
+
+    - name: Build
+      shell: pwsh
+      env:
+        UV_PYTHON_PREFERENCE: only-system  # PyInstaller is most reliable on python.org builds
+      run: .\build_scripts\pyinstaller\build.ps1
+
+    - name: Upload the folder
+      uses: actions/upload-artifact@v4
+      with:
+        name: PiKaraoke-windows-x64
+        path: dist/PiKaraoke
+
+    - name: Attach the zip to the release
+      if: github.event_name == 'release'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release upload "${{ github.event.release.tag_name }}" (Get-Item dist\*.zip).FullName --clobber

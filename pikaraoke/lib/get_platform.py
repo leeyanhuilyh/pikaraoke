@@ -40,6 +40,15 @@ def is_windows() -> bool:
     return sys.platform.startswith("win")
 
 
+def is_frozen() -> bool:
+    """Check if this is the standalone build, which bundles its own Python and tools.
+
+    Returns:
+        True when running from the PyInstaller build, False when run by Python.
+    """
+    return getattr(sys, "frozen", False)
+
+
 def is_macos() -> bool:
     """Check if the current system is macOS.
 
