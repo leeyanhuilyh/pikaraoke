@@ -50,6 +50,10 @@ class PreferenceManager:
         # every key is pre-rendered within seconds of the song starting,
         # and none is ever left to render on demand.
         "pitch_window_semitones": 6,
+        # Vocal separation for downloaded songs: "off", "background" (queue the
+        # song immediately, separate while it waits) or "before_play" (wait for
+        # a head start, so vocals can be off from the start).
+        "vocal_separation": "off",
         "browse_results_per_page": 100,
         "low_score_phrases": "",
         "mid_score_phrases": "",

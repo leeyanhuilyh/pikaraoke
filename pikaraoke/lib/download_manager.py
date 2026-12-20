@@ -15,6 +15,7 @@ from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.process_priority import lower_priority
 from pikaraoke.lib.queue_manager import QueueManager
 from pikaraoke.lib.song_manager import SongManager
+from pikaraoke.lib.vocal_separator import OFF, VocalSeparator
 from pikaraoke.lib.youtube_dl import (
     POSTPROCESS_PREFIX,
     PROGRESS_PREFIX,
@@ -110,6 +111,7 @@ class DownloadManager:
         download_path: str,
         youtubedl_proxy: str | None = None,
         additional_ytdl_args: str | None = None,
+        vocal_separator: VocalSeparator | None = None,
     ) -> None:
         """Initialize the download manager.
 
@@ -121,12 +123,15 @@ class DownloadManager:
             download_path: Directory where downloads are saved.
             youtubedl_proxy: Optional proxy URL for yt-dlp.
             additional_ytdl_args: Optional additional arguments for yt-dlp.
+            vocal_separator: Separator to hand finished downloads to. None
+                disables separation entirely.
         """
         self._events = events
         self._preferences = preferences
         self._song_manager = song_manager
         self._queue_manager = queue_manager
         self._download_path = download_path
+        self._vocal_separator = vocal_separator
         self._youtubedl_proxy = youtubedl_proxy
         self._additional_ytdl_args = additional_ytdl_args
         self.download_queue: Queue = Queue()
@@ -415,6 +420,15 @@ class DownloadManager:
         )
         return True
 
+    def _separate_vocals(self, song_path: str) -> None:
+        """Start separating a finished download's vocals in the background.
+
+        Never blocks the download: in before_play mode, playback waits for a
+        head start when the song comes up instead (see Karaoke.prepare_vocals).
+        """
+        if self._vocal_separator is not None and self._vocal_separator.mode != OFF:
+            self._vocal_separator.queue_separation(song_path)
+
     def _execute_download(self, request: dict) -> int:
         """Execute a video download, re-queueing it if it fails with attempts to spare.
 
@@ -502,6 +516,9 @@ class DownloadManager:
                 logging.warning(
                     f"Could not find downloaded song in {self._download_path} matching ID: {video_id}"
                 )
+
+            if song_path:
+                self._separate_vocals(song_path)
 
             if enqueue:
                 if song_path:

@@ -10,9 +10,12 @@ from pikaraoke.lib.rendition_manager import (
     MAX_SEMITONES,
     MIN_SEMITONES,
     PACE_MIN_LEAD_SECONDS,
+    Rendition,
     RenditionManager,
     audio_playlist_path,
     build_master_playlist,
+    rendition_label,
+    rendition_name,
     semitone_label,
     video_playlist_path,
 )
@@ -32,6 +35,20 @@ def no_reprioritize():
         patch("pikaraoke.lib.rendition_manager.restore_priority"),
     ):
         yield
+
+
+def _separator(mode="background", track="/songs/.stems/x.no_vocals.mp3", partial=None):
+    """A vocal separator stand-in in a given mode, with a finished track, a partial
+    one still being written, or neither."""
+    sep = MagicMock()
+    sep.mode = mode
+    sep.cached_track.return_value = track
+    sep.partial_track.return_value = partial
+    return sep
+
+
+def _range_of(semitones, vocals_on=True):
+    return [Rendition(s, vocals_on) for s in semitones]
 
 
 def _make_mock_fr(tmp_dir="/tmp", stream_uid=12345, ass_file_path=None, duration=180):
@@ -65,7 +82,33 @@ class TestPaths:
 
     def test_audio_playlist_path(self):
         fr = _make_mock_fr()
-        assert audio_playlist_path(fr, -3) == "/tmp/12345_audio_m3.m3u8"
+        assert audio_playlist_path(fr, Rendition(-3, True)) == "/tmp/12345_audio_m3.m3u8"
+
+    def test_audio_playlist_path_without_vocals(self):
+        fr = _make_mock_fr()
+        assert audio_playlist_path(fr, Rendition(-3, False)) == "/tmp/12345_audio_m3nv.m3u8"
+
+
+class TestRenditionNaming:
+    """The label keys files and markers, the name is what the splash player parses."""
+
+    def test_label_marks_only_the_vocals_off_rendition(self):
+        assert rendition_label(Rendition(4, True)) == "p4"
+        assert rendition_label(Rendition(4, False)) == "p4nv"
+
+    def test_no_vocals_label_never_collides_with_another_pitch_marker(self):
+        """Segment counts match on "<label>_", so p1nv must not look like p1 or p12."""
+        markers = {
+            rendition_label(Rendition(s, v)) + "_"
+            for s in range(MIN_SEMITONES, MAX_SEMITONES + 1)
+            for v in (True, False)
+        }
+        assert len(markers) == 2 * (MAX_SEMITONES - MIN_SEMITONES + 1)
+        assert not any(a != b and b.startswith(a) for a in markers for b in markers)
+
+    def test_name_carries_pitch_and_vocals_state(self):
+        assert rendition_name(Rendition(3, True)) == "3:on"
+        assert rendition_name(Rendition(-2, False)) == "-2:off"
 
 
 class TestBuildMasterPlaylist:
@@ -73,7 +116,7 @@ class TestBuildMasterPlaylist:
 
     def test_declares_one_media_entry_per_offset(self):
         fr = _make_mock_fr()
-        playlist = build_master_playlist(fr, [-1, 0, 1], base_semitones=0)
+        playlist = build_master_playlist(fr, _range_of([-1, 0, 1]), Rendition(0))
 
         assert playlist.count("#EXT-X-MEDIA:TYPE=AUDIO") == 3
         assert playlist.count("#EXT-X-STREAM-INF") == 1
@@ -81,20 +124,29 @@ class TestBuildMasterPlaylist:
 
     def test_default_flag_on_base_semitone_only(self):
         fr = _make_mock_fr()
-        playlist = build_master_playlist(fr, [-1, 0, 1], base_semitones=1)
+        renditions = _range_of([-1, 0, 1]) + _range_of([-1, 0, 1], vocals_on=False)
+        playlist = build_master_playlist(fr, renditions, Rendition(1))
 
         default_lines = [line for line in playlist.splitlines() if "DEFAULT=YES" in line]
         assert len(default_lines) == 1
-        assert 'NAME="1"' in default_lines[0]
+        assert 'NAME="1:on"' in default_lines[0]
+
+    def test_a_player_never_auto_selects_the_vocals_off_track(self):
+        fr = _make_mock_fr()
+        renditions = _range_of([0]) + _range_of([0], vocals_on=False)
+        playlist = build_master_playlist(fr, renditions, Rendition(0))
+
+        off_line = next(line for line in playlist.splitlines() if 'NAME="0:off"' in line)
+        assert "AUTOSELECT=NO" in off_line
 
     def test_every_pitch_gets_a_distinct_uri(self):
         fr = _make_mock_fr()
-        offsets = list(range(-6, 7))
-        playlist = build_master_playlist(fr, offsets, base_semitones=0)
+        renditions = _range_of(range(-6, 7)) + _range_of(range(-6, 7), vocals_on=False)
+        playlist = build_master_playlist(fr, renditions, Rendition(0))
 
         uris = [line.split('URI="')[1] for line in playlist.splitlines() if 'URI="' in line]
-        assert len(uris) == len(offsets)
-        assert len(set(uris)) == len(offsets)
+        assert len(uris) == len(renditions)
+        assert len(set(uris)) == len(renditions)
 
 
 class TestRenditionManagerStart:
@@ -120,7 +172,7 @@ class TestRenditionManagerStart:
         assert (tmp_path / f"{fr.stream_uid}.m3u8").exists()
         # The base pitch is what's being listened to from the first frame,
         # so it starts out as the one holding foreground priority.
-        assert rm._active == 0
+        assert rm._active == Rendition(0)
 
     @patch("pikaraoke.lib.rendition_manager._wait_until_ready", return_value=False)
     @patch("pikaraoke.lib.rendition_manager.build_video_only_ffmpeg_cmd")
@@ -151,10 +203,10 @@ class TestRenditionManagerStart:
         with patch.object(rm, "_pace_renditions"):
             rm.start(fr, base_semitones=0)
 
-        assert rm._declared == list(range(MIN_SEMITONES, MAX_SEMITONES + 1))
+        assert rm._declared == _range_of(range(MIN_SEMITONES, MAX_SEMITONES + 1))
         # Nearest-to-base first, so the pitches a singer is most likely to
         # step to next are ready soonest.
-        assert rm._window == [0, -1, 1, -2, 2]
+        assert rm._window == _range_of([0, -1, 1, -2, 2])
 
     @patch("pikaraoke.lib.rendition_manager._wait_until_ready", return_value=True)
     @patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd")
@@ -171,8 +223,8 @@ class TestRenditionManagerStart:
         with patch.object(rm, "_pace_renditions"):
             rm.start(fr, base_semitones=4)
 
-        assert max(rm._window) == MAX_SEMITONES
-        assert min(rm._window) == -1
+        assert max(r.semitones for r in rm._window) == MAX_SEMITONES
+        assert min(r.semitones for r in rm._window) == -1
 
 
 class TestRenditionManagerIsSwitchable:
@@ -180,22 +232,22 @@ class TestRenditionManagerIsSwitchable:
 
     def test_true_for_a_declared_pitch(self, test_prefs):
         rm = RenditionManager(test_prefs)
-        rm._declared = [-2, -1, 0, 1, 2]
+        rm._declared = _range_of([-2, -1, 0, 1, 2])
 
         assert rm.is_switchable(2) is True
 
     def test_true_even_when_not_rendered_or_pre_rendered(self, test_prefs):
         """The master playlist advertises it, so the player can switch to it."""
         rm = RenditionManager(test_prefs)
-        rm._declared = [-2, -1, 0, 1, 2]
-        rm._ready = {0}
+        rm._declared = _range_of([-2, -1, 0, 1, 2])
+        rm._ready = {Rendition(0)}
 
         assert rm.is_switchable(2) is True
         assert rm.is_rendered(2) is False
 
     def test_false_outside_the_declared_range(self, test_prefs):
         rm = RenditionManager(test_prefs)
-        rm._declared = [-2, -1, 0, 1, 2]
+        rm._declared = _range_of([-2, -1, 0, 1, 2])
 
         assert rm.is_switchable(7) is False
 
@@ -219,7 +271,7 @@ class TestRenditionManagerEnsureSwitchable:
         rm = RenditionManager(test_prefs)
         fr = _make_mock_fr(tmp_dir=str(tmp_path))
         rm._fr = fr
-        rm._declared = [0, 1, 2]
+        rm._declared = _range_of([0, 1, 2])
         self._write_rendition(tmp_path, fr, "p2", segments=3)
 
         with patch.object(rm, "_launch_render"):
@@ -230,20 +282,20 @@ class TestRenditionManagerEnsureSwitchable:
         rm = RenditionManager(test_prefs)
         fr = _make_mock_fr(tmp_dir=str(tmp_path))
         rm._fr = fr
-        rm._declared = [0, 1, 2, 5]
+        rm._declared = _range_of([0, 1, 2, 5])
         self._write_rendition(tmp_path, fr, "p5", segments=3)
 
         with patch.object(rm, "_launch_render") as mock_launch:
             assert rm.ensure_switchable(5, position=0, timeout=1) is True
 
-        mock_launch.assert_called_once_with(fr, 5, background=False)
+        mock_launch.assert_called_once_with(fr, Rendition(5), background=False)
 
     def test_false_when_rendition_has_not_reached_the_playhead(self, test_prefs, tmp_path):
         """The opening being rendered is not enough to switch 60s into a song."""
         rm = RenditionManager(test_prefs)
         fr = _make_mock_fr(tmp_dir=str(tmp_path))
         rm._fr = fr
-        rm._declared = [0, 1, 2]
+        rm._declared = _range_of([0, 1, 2])
         self._write_rendition(tmp_path, fr, "p2", segments=3)
 
         with patch.object(rm, "_launch_render"):
@@ -253,7 +305,7 @@ class TestRenditionManagerEnsureSwitchable:
         rm = RenditionManager(test_prefs)
         fr = _make_mock_fr(tmp_dir=str(tmp_path))
         rm._fr = fr
-        rm._declared = [0, 1, 2]
+        rm._declared = _range_of([0, 1, 2])
         # 60s playhead + 6s lookahead over 3s segments needs 23 segments.
         self._write_rendition(tmp_path, fr, "p2", segments=23)
 
@@ -265,11 +317,11 @@ class TestRenditionManagerEnsureSwitchable:
         rm = RenditionManager(test_prefs)
         fr = _make_mock_fr(tmp_dir=str(tmp_path))
         rm._fr = fr
-        rm._declared = [0, 1, 2]
+        rm._declared = _range_of([0, 1, 2])
         self._write_rendition(tmp_path, fr, "p2", segments=4)
         finished = MagicMock()
         finished.poll.return_value = 0
-        rm._audio_processes = {2: finished}
+        rm._audio_processes = {Rendition(2): finished}
 
         with patch.object(rm, "_launch_render"):
             assert rm.ensure_switchable(2, position=200, timeout=1) is True
@@ -277,7 +329,7 @@ class TestRenditionManagerEnsureSwitchable:
     def test_false_when_segments_never_appear(self, test_prefs, tmp_path):
         rm = RenditionManager(test_prefs)
         rm._fr = _make_mock_fr(tmp_dir=str(tmp_path))
-        rm._declared = [0, 1, 2]
+        rm._declared = _range_of([0, 1, 2])
 
         with patch.object(rm, "_launch_render"):
             assert rm.ensure_switchable(2, timeout=0.2) is False
@@ -288,10 +340,11 @@ class TestRenditionManagerReadiness:
 
     def test_is_rendered(self, test_prefs):
         rm = RenditionManager(test_prefs)
-        rm._ready = {0, 2}
+        rm._ready = {Rendition(0), Rendition(2)}
 
         assert rm.is_rendered(2) is True
         assert rm.is_rendered(5) is False
+        assert rm.is_rendered(2, vocals_on=False) is False
 
 
 class TestRenditionManagerPriority:
@@ -308,7 +361,7 @@ class TestRenditionManagerPriority:
             patch("pikaraoke.lib.rendition_manager.lower_priority") as mock_lower,
             patch("pikaraoke.lib.rendition_manager.restore_priority") as mock_restore,
         ):
-            rm._launch_render(fr, 3, background=True)
+            rm._launch_render(fr, Rendition(3), background=True)
 
         mock_lower.assert_called_once()
         mock_restore.assert_not_called()
@@ -323,7 +376,7 @@ class TestRenditionManagerPriority:
             patch("pikaraoke.lib.rendition_manager.lower_priority") as mock_lower,
             patch("pikaraoke.lib.rendition_manager.restore_priority") as mock_restore,
         ):
-            rm._launch_render(fr, 3, background=False)
+            rm._launch_render(fr, Rendition(3), background=False)
 
         mock_restore.assert_called_once()
         mock_lower.assert_not_called()
@@ -343,13 +396,13 @@ class TestRenditionManagerPriority:
             patch("pikaraoke.lib.rendition_manager.lower_priority"),
             patch("pikaraoke.lib.rendition_manager.restore_priority"),
         ):
-            rm._launch_render(fr, 3, background=True)  # started by the background queue
+            rm._launch_render(fr, Rendition(3), background=True)  # started by the background queue
 
         with (
             patch("pikaraoke.lib.rendition_manager.lower_priority") as mock_lower,
             patch("pikaraoke.lib.rendition_manager.restore_priority") as mock_restore,
         ):
-            proc = rm._launch_render(fr, 3, background=False)  # now requested on demand
+            proc = rm._launch_render(fr, Rendition(3), background=False)  # now requested on demand
 
         mock_restore.assert_called_once_with(proc)
         mock_lower.assert_not_called()
@@ -388,7 +441,7 @@ class TestRenditionManagerKillAll:
         audio_proc1 = MagicMock()
         audio_proc2 = MagicMock()
         rm._video_process = video_proc
-        rm._audio_processes = {1: audio_proc1, 2: audio_proc2}
+        rm._audio_processes = {Rendition(1): audio_proc1, Rendition(2): audio_proc2}
         rm._ready = {0, 1, 2}
 
         rm.kill_all()
@@ -419,35 +472,35 @@ class TestRenditionManagerActivePitch:
     def test_active_pitch_is_restored_and_the_rest_are_lowered(self, test_prefs):
         rm = RenditionManager(test_prefs)
         procs = {s: MagicMock(**{"poll.return_value": None}) for s in (-1, 0, 1)}
-        rm._audio_processes = dict(procs)
+        rm._audio_processes = {Rendition(s): p for s, p in procs.items()}
 
         with (
             patch("pikaraoke.lib.rendition_manager.lower_priority") as mock_lower,
             patch("pikaraoke.lib.rendition_manager.restore_priority") as mock_restore,
         ):
-            rm._set_active(1)
+            rm._set_active(Rendition(1))
 
         mock_restore.assert_called_once_with(procs[1])
         assert {c.args[0] for c in mock_lower.call_args_list} == {procs[-1], procs[0]}
-        assert rm._active == 1
+        assert rm._active == Rendition(1)
 
     def test_stepping_through_keys_leaves_only_the_last_one_foreground(self, test_prefs):
         """The bug this exists for: every pitch stepped through used to stay
         at foreground priority, so six quick steps left six rivals."""
         rm = RenditionManager(test_prefs)
         procs = {s: MagicMock(**{"poll.return_value": None}) for s in range(-2, 3)}
-        rm._audio_processes = dict(procs)
+        rm._audio_processes = {Rendition(s): p for s, p in procs.items()}
 
         with (
             patch("pikaraoke.lib.rendition_manager.lower_priority") as mock_lower,
             patch("pikaraoke.lib.rendition_manager.restore_priority") as mock_restore,
         ):
             for pitch in (-1, -2, -1, 0, 1, 2):
-                rm._set_active(pitch)
+                rm._set_active(Rendition(pitch))
 
         # Only the final pitch is foreground; the five it passed through are
         # all back down, each demoted on the step that superseded it.
-        assert rm._active == 2
+        assert rm._active == Rendition(2)
         assert mock_restore.call_args_list[-1].args[0] is procs[2]
         assert procs[1] in {c.args[0] for c in mock_lower.call_args_list}
 
@@ -455,21 +508,21 @@ class TestRenditionManagerActivePitch:
         rm = RenditionManager(test_prefs)
         finished = MagicMock(**{"poll.return_value": 0})
         running = MagicMock(**{"poll.return_value": None})
-        rm._audio_processes = {0: finished, 1: running}
+        rm._audio_processes = {Rendition(0): finished, Rendition(1): running}
 
         with (
             patch("pikaraoke.lib.rendition_manager.lower_priority") as mock_lower,
             patch("pikaraoke.lib.rendition_manager.restore_priority") as mock_restore,
         ):
-            rm._set_active(1)
+            rm._set_active(Rendition(1))
 
         mock_restore.assert_called_once_with(running)
         mock_lower.assert_not_called()
 
     def test_kill_all_clears_the_active_pitch(self, test_prefs):
         rm = RenditionManager(test_prefs)
-        rm._audio_processes = {2: MagicMock(**{"poll.return_value": None})}
-        rm._set_active(2)
+        rm._audio_processes = {Rendition(2): MagicMock(**{"poll.return_value": None})}
+        rm._set_active(Rendition(2))
 
         rm.kill_all()
 
@@ -484,10 +537,12 @@ class TestRenditionManagerPacing:
     def _rm_with_window(prefs, window, rendered):
         """A manager mid-song, with `rendered` seconds of audio per pitch."""
         rm = RenditionManager(prefs)
-        rm._window = list(window)
-        rm._audio_processes = {s: MagicMock(**{"poll.return_value": None}) for s in rendered}
-        rm._rendering = set(rendered)
-        rm._rendered_seconds = lambda fr, s: rendered[s]
+        rm._window = [Rendition(s) for s in window]
+        rm._audio_processes = {
+            Rendition(s): MagicMock(**{"poll.return_value": None}) for s in rendered
+        }
+        rm._rendering = {Rendition(s) for s in rendered}
+        rm._rendered_seconds = lambda fr, r: rendered[r.semitones]
         return rm
 
     def test_a_rendition_far_enough_ahead_is_frozen(self, test_prefs, tmp_path):
@@ -500,7 +555,7 @@ class TestRenditionManagerPacing:
         ):
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
-        assert {c.args[0] for c in mock_suspend.call_args_list} == {0, 1}
+        assert {c.args[0] for c in mock_suspend.call_args_list} == {Rendition(0), Rendition(1)}
         mock_resume.assert_not_called()
 
     def test_only_one_rendition_runs_at_a_time(self, test_prefs, tmp_path):
@@ -516,14 +571,14 @@ class TestRenditionManagerPacing:
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
         assert len(mock_resume.call_args_list) == 1
-        assert {c.args[0] for c in mock_suspend.call_args_list} == {1, -1}
+        assert {c.args[0] for c in mock_suspend.call_args_list} == {Rendition(1), Rendition(-1)}
 
     def test_the_playing_pitch_gets_the_slot_first(self, test_prefs, tmp_path):
         """Whatever is being listened to must never fall behind the playhead,
         so it outranks pitches nobody is hearing yet."""
         rm = self._rm_with_window(test_prefs, [0, 1, 2], {0: 0, 1: 0, 2: 0})
         rm._position = 60
-        rm._active = 2
+        rm._active = Rendition(2)
 
         with (
             patch.object(rm, "_suspend"),
@@ -531,14 +586,14 @@ class TestRenditionManagerPacing:
         ):
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
-        mock_resume.assert_called_once_with(2)
+        mock_resume.assert_called_once_with(Rendition(2))
 
     def test_a_pitch_someone_is_waiting_on_keeps_running(self, test_prefs, tmp_path):
         """A caller blocked in ensure_switchable needs its target making
         progress, however far ahead of the playhead it already is."""
         rm = self._rm_with_window(test_prefs, [0, 1], {0: 0, 1: 300})
         rm._position = 10
-        rm._awaited = 1
+        rm._awaited = Rendition(1)
 
         with (
             patch.object(rm, "_suspend") as mock_suspend,
@@ -546,12 +601,12 @@ class TestRenditionManagerPacing:
         ):
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
-        assert 1 in {c.args[0] for c in mock_resume.call_args_list}
-        assert 1 not in {c.args[0] for c in mock_suspend.call_args_list}
+        assert Rendition(1) in {c.args[0] for c in mock_resume.call_args_list}
+        assert Rendition(1) not in {c.args[0] for c in mock_suspend.call_args_list}
 
     def test_an_unstarted_pitch_is_launched(self, test_prefs, tmp_path):
         rm = self._rm_with_window(test_prefs, [0, 1], {0: 300})
-        rm._rendered_seconds = lambda fr, s: 300 if s == 0 else 0
+        rm._rendered_seconds = lambda fr, r: 300 if r.semitones == 0 else 0
         rm._position = 10
 
         with (
@@ -561,12 +616,12 @@ class TestRenditionManagerPacing:
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
         mock_launch.assert_called_once()
-        assert mock_launch.call_args.args[1] == 1
+        assert mock_launch.call_args.args[1] == Rendition(1)
 
     def test_a_finished_rendition_is_left_alone(self, test_prefs, tmp_path):
         """Nothing to pace once ffmpeg has written the whole song."""
         rm = self._rm_with_window(test_prefs, [0], {0: 30})
-        rm._audio_processes[0].poll.return_value = 0
+        rm._audio_processes[Rendition(0)].poll.return_value = 0
         rm._position = 600
 
         with (
@@ -576,7 +631,7 @@ class TestRenditionManagerPacing:
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
         mock_resume.assert_not_called()
-        assert mock_suspend.call_args_list == [call(0)]
+        assert mock_suspend.call_args_list == [call(Rendition(0))]
 
     def test_lead_is_measured_from_the_playhead_not_the_start(self, test_prefs, tmp_path):
         """Content that was plenty at the start of the song stops being
@@ -592,8 +647,8 @@ class TestRenditionManagerPacing:
         with patch.object(rm, "_suspend"), patch.object(rm, "_resume") as late_resume:
             rm._pace_once(fr)
 
-        assert early_suspend.call_args_list == [call(0)]
-        late_resume.assert_called_once_with(0)
+        assert early_suspend.call_args_list == [call(Rendition(0))]
+        late_resume.assert_called_once_with(Rendition(0))
 
 
 class TestRenditionManagerSuspendResume:
@@ -602,24 +657,24 @@ class TestRenditionManagerSuspendResume:
     def test_suspend_freezes_a_running_render_once(self, test_prefs):
         rm = RenditionManager(test_prefs)
         proc = MagicMock(**{"poll.return_value": None})
-        rm._audio_processes = {1: proc}
+        rm._audio_processes = {Rendition(1): proc}
 
         with patch("pikaraoke.lib.rendition_manager.suspend_process") as mock_suspend:
-            rm._suspend(1)
-            rm._suspend(1)
+            rm._suspend(Rendition(1))
+            rm._suspend(Rendition(1))
 
         mock_suspend.assert_called_once_with(proc)
-        assert rm._suspended == {1}
+        assert rm._suspended == {Rendition(1)}
 
     def test_resume_thaws_only_a_suspended_render(self, test_prefs):
         rm = RenditionManager(test_prefs)
         proc = MagicMock(**{"poll.return_value": None})
-        rm._audio_processes = {1: proc}
+        rm._audio_processes = {Rendition(1): proc}
 
         with patch("pikaraoke.lib.rendition_manager.resume_process") as mock_resume:
-            rm._resume(1)  # not suspended: nothing to do
-            rm._suspended.add(1)
-            rm._resume(1)
+            rm._resume(Rendition(1))  # not suspended: nothing to do
+            rm._suspended.add(Rendition(1))
+            rm._resume(Rendition(1))
 
         mock_resume.assert_called_once_with(proc)
         assert rm._suspended == set()
@@ -629,12 +684,12 @@ class TestRenditionManagerSuspendResume:
         a caller waiting on one that stays frozen would wait forever."""
         rm = RenditionManager(test_prefs)
         proc = MagicMock(**{"poll.return_value": None})
-        rm._audio_processes = {1: proc}
-        rm._rendering = {1}
-        rm._suspended = {1}
+        rm._audio_processes = {Rendition(1): proc}
+        rm._rendering = {Rendition(1)}
+        rm._suspended = {Rendition(1)}
 
         with patch("pikaraoke.lib.rendition_manager.resume_process") as mock_resume:
-            rm._launch_render(_make_mock_fr(tmp_dir=str(tmp_path)), 1, background=False)
+            rm._launch_render(_make_mock_fr(tmp_dir=str(tmp_path)), Rendition(1), background=False)
 
         mock_resume.assert_called_once_with(proc)
         assert rm._suspended == set()
@@ -652,10 +707,12 @@ class TestRenditionManagerPacingFairness:
     @staticmethod
     def _rm(prefs, window, rendered):
         rm = RenditionManager(prefs)
-        rm._window = list(window)
-        rm._audio_processes = {s: MagicMock(**{"poll.return_value": None}) for s in rendered}
-        rm._rendering = set(rendered)
-        rm._rendered_seconds = lambda fr, s: rendered[s]
+        rm._window = [Rendition(s) for s in window]
+        rm._audio_processes = {
+            Rendition(s): MagicMock(**{"poll.return_value": None}) for s in rendered
+        }
+        rm._rendering = {Rendition(s) for s in rendered}
+        rm._rendered_seconds = lambda fr, r: rendered[r.semitones]
         return rm
 
     def test_an_unswitchable_pitch_outranks_one_merely_short_of_its_lead(
@@ -672,8 +729,8 @@ class TestRenditionManagerPacingFairness:
         ):
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
-        mock_resume.assert_called_once_with(1)
-        assert -1 in {c.args[0] for c in mock_suspend.call_args_list}
+        mock_resume.assert_called_once_with(Rendition(1))
+        assert Rendition(-1) in {c.args[0] for c in mock_suspend.call_args_list}
 
     def test_every_pitch_becomes_switchable_before_any_builds_slack(self, test_prefs, tmp_path):
         """Walk pacing forward over a cold window and check the order it
@@ -682,7 +739,7 @@ class TestRenditionManagerPacingFairness:
         window = [0, -1, 1, -2, 2]
         rendered = {s: 0.0 for s in window}
         rm = self._rm(test_prefs, window, rendered)
-        rm._rendered_seconds = lambda fr, s: rendered[s]
+        rm._rendered_seconds = lambda fr, r: rendered[r.semitones]
         rm._position = 0
         fr = _make_mock_fr(tmp_dir=str(tmp_path))
 
@@ -694,7 +751,7 @@ class TestRenditionManagerPacingFairness:
                 break
             # One slice of rendering, far faster than realtime as on real
             # hardware, then note anything that just crossed the floor.
-            rendered[runner] += 3
+            rendered[runner.semitones] += 3
             for s in window:
                 if rendered[s] >= floor and s not in reached_floor:
                     reached_floor.append(s)
@@ -710,12 +767,12 @@ class TestRenditionManagerPacingFairness:
         falls behind the playhead the song itself stalls."""
         rm = self._rm(test_prefs, [0, 1], {0: 0, 1: 0})
         rm._position = 60
-        rm._active = 1
+        rm._active = Rendition(1)
 
         with patch.object(rm, "_suspend"), patch.object(rm, "_resume") as mock_resume:
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
-        mock_resume.assert_called_once_with(1)
+        mock_resume.assert_called_once_with(Rendition(1))
 
     def test_lead_building_resumes_once_everything_is_switchable(self, test_prefs, tmp_path):
         """With all of them past the floor, the slot goes back to topping up
@@ -726,7 +783,7 @@ class TestRenditionManagerPacingFairness:
         with patch.object(rm, "_suspend"), patch.object(rm, "_resume") as mock_resume:
             rm._pace_once(_make_mock_fr(tmp_dir=str(tmp_path)))
 
-        mock_resume.assert_called_once_with(0)
+        mock_resume.assert_called_once_with(Rendition(0))
 
 
 class TestRenditionManagerRunningTime:
@@ -734,30 +791,30 @@ class TestRenditionManagerRunningTime:
 
     def test_running_total_excludes_suspended_time(self, test_prefs):
         rm = RenditionManager(test_prefs)
-        rm._audio_processes = {1: MagicMock(**{"poll.return_value": None})}
-        rm._suspended = {1}
+        rm._audio_processes = {Rendition(1): MagicMock(**{"poll.return_value": None})}
+        rm._suspended = {Rendition(1)}
 
         with patch("pikaraoke.lib.rendition_manager.resume_process"):
-            rm._resume(1)
-        rm._running_since[1] = time.monotonic() - 5  # pretend it ran 5s
+            rm._resume(Rendition(1))
+        rm._running_since[Rendition(1)] = time.monotonic() - 5  # pretend it ran 5s
         with patch("pikaraoke.lib.rendition_manager.suspend_process"):
-            rm._suspend(1)
+            rm._suspend(Rendition(1))
 
-        frozen_total = rm._running_total(1)
+        frozen_total = rm._running_total(Rendition(1))
         time.sleep(0.05)
 
         assert 5 <= frozen_total < 6
         # Still suspended, so the total must not have moved on.
-        assert rm._running_total(1) == frozen_total
+        assert rm._running_total(Rendition(1)) == frozen_total
 
     def test_a_launched_rendition_starts_its_running_clock(self, test_prefs, tmp_path):
         with patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd") as mock_cmd:
             mock_cmd.return_value.run_async.return_value = MagicMock()
             rm = RenditionManager(test_prefs)
-            rm._launch_render(_make_mock_fr(tmp_dir=str(tmp_path)), 1)
+            rm._launch_render(_make_mock_fr(tmp_dir=str(tmp_path)), Rendition(1))
 
-        assert 1 in rm._running_since
-        assert rm._running_total(1) >= 0
+        assert Rendition(1) in rm._running_since
+        assert rm._running_total(Rendition(1)) >= 0
 
 
 class TestRenditionManagerLaunchRace:
@@ -768,9 +825,11 @@ class TestRenditionManagerLaunchRace:
         """Pacing ticking while an on-demand switch is mid-spawn used to start
         a second ffmpeg for the same pitch, orphaning the first."""
         rm = RenditionManager(test_prefs)
-        rm._rendering = {3}  # claimed by another thread, not yet registered
+        rm._rendering = {Rendition(3)}  # claimed by another thread, not yet registered
 
-        result = rm._launch_render(_make_mock_fr(tmp_dir=str(tmp_path)), 3, background=True)
+        result = rm._launch_render(
+            _make_mock_fr(tmp_dir=str(tmp_path)), Rendition(3), background=True
+        )
 
         assert result is None
         mock_cmd.assert_not_called()
@@ -825,3 +884,283 @@ class TestTerminateAll:
             _terminate_all([proc])
 
         assert order == ["resume", "terminate"]
+
+
+class TestVocalsOffRenditions:
+    """The vocals-removed renditions, which exist only when a song has been separated."""
+
+    @staticmethod
+    def _started(test_prefs, tmp_path, separator, window=1):
+        test_prefs.set("pitch_window_semitones", window)
+        rm = RenditionManager(test_prefs, vocal_separator=separator)
+        fr = _make_mock_fr(tmp_dir=str(tmp_path))
+        fr.file_path = "/songs/Song---abc12345678.mp4"
+        with patch("pikaraoke.lib.rendition_manager._wait_until_ready", return_value=True):
+            with patch("pikaraoke.lib.rendition_manager.build_video_only_ffmpeg_cmd"):
+                with patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd"):
+                    with patch.object(rm, "_pace_renditions"):
+                        rm.start(fr, base_semitones=0, source_path=fr.file_path)
+        return rm
+
+    def test_declared_alongside_vocals_on_when_separation_is_enabled(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator())
+
+        pitches = range(MIN_SEMITONES, MAX_SEMITONES + 1)
+        assert rm._declared == _range_of(pitches) + _range_of(pitches, vocals_on=False)
+
+    def test_not_declared_when_separation_is_off(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator(mode="off"))
+
+        assert all(r.vocals_on for r in rm._declared)
+
+    def test_not_declared_without_a_separator(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, None)
+
+        assert all(r.vocals_on for r in rm._declared)
+
+    def test_still_declared_while_the_song_is_being_separated(self, test_prefs, tmp_path):
+        """The master playlist is read once, so a track that finishes later needs its slot now."""
+        rm = self._started(test_prefs, tmp_path, _separator(track=None))
+
+        assert Rendition(0, False) in rm._declared
+
+    def test_same_pitch_without_vocals_is_rendered_ahead_of_the_next_pitch(
+        self, test_prefs, tmp_path
+    ):
+        """A toggle is about as likely as a one-step key change, and both should be instant."""
+        rm = self._started(test_prefs, tmp_path, _separator())
+
+        assert rm._window[:2] == [Rendition(0), Rendition(0, False)]
+        assert rm._window.index(Rendition(0, False)) < rm._window.index(Rendition(1))
+
+    def test_nothing_without_vocals_is_paced_before_its_track_exists(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator(track=None))
+
+        assert not any(rm._can_pace(r) for r in rm._window if not r.vocals_on)
+        assert rm._neediest(rm._fr, 60).vocals_on
+
+    def test_no_vocals_available_follows_the_separator_cache(self, test_prefs, tmp_path):
+        separator = _separator(track=None)
+        rm = self._started(test_prefs, tmp_path, separator)
+        assert rm.no_vocals_available() is False
+
+        separator.cached_track.return_value = "/songs/.stems/x.no_vocals.mp3"
+        assert rm.no_vocals_available() is True
+
+    def test_render_uses_the_separated_track_as_its_audio_source(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator(track="/stems/x.no_vocals.mp3"))
+        fr = rm._fr
+
+        with patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd") as build:
+            rm._launch_render(fr, Rendition(2, False))
+
+        assert build.call_args.args[-1] == "/stems/x.no_vocals.mp3"
+
+    def test_vocals_on_render_uses_the_songs_own_audio(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator())
+        fr = rm._fr
+
+        with patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd") as build:
+            rm._launch_render(fr, Rendition(2, True))
+
+        assert build.call_args.args[-1] is None
+
+    def test_render_is_refused_until_the_track_exists(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator(track=None))
+
+        with patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd") as build:
+            assert rm._launch_render(rm._fr, Rendition(2, False)) is None
+
+        build.assert_not_called()
+
+    def test_cannot_switch_to_vocals_off_before_its_track_exists(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator(track=None))
+
+        assert rm.ensure_switchable(0, vocals_on=False, timeout=0.2) is False
+
+    def test_switch_wait_looks_for_the_vocals_off_files(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator())
+        fr = rm._fr
+        (tmp_path / f"{fr.stream_uid}_audio_p0nv.m3u8").write_text("#EXTM3U")
+        for i in range(3):
+            (tmp_path / f"{fr.stream_uid}_audio_p0nv_segment_{i:03d}.m4s").write_bytes(b"x")
+
+        with patch.object(rm, "_launch_render", return_value=MagicMock()):
+            assert rm.ensure_switchable(0, vocals_on=False, position=0, timeout=1) is True
+
+    def test_song_state_is_dropped_when_torn_down(self, test_prefs, tmp_path):
+        rm = self._started(test_prefs, tmp_path, _separator())
+
+        rm.kill_all()
+
+        assert rm._source_path is None
+        assert rm.no_vocals_available() is False
+
+
+class FakeStdin:
+    """A rendition's stdin: collects what is written, and can play dead like a killed ffmpeg."""
+
+    def __init__(self, broken=False):
+        self.written = bytearray()
+        self.closed = False
+        self.broken = broken
+
+    def write(self, data):
+        if self.broken:
+            raise BrokenPipeError
+        self.written += data
+
+    def close(self):
+        self.closed = True
+
+
+class TestFollowingAPartialTrack:
+    """A vocals-off rendition started while its song is still being separated."""
+
+    @staticmethod
+    def _manager(test_prefs, separator):
+        rm = RenditionManager(test_prefs, vocal_separator=separator)
+        rm._source_path = "/songs/Song---abc12345678.mp4"
+        return rm
+
+    def test_a_partial_track_counts_as_available(self, test_prefs):
+        rm = self._manager(test_prefs, _separator(track=None, partial="/stems/x.partial.pcm"))
+        assert rm.no_vocals_available() is True
+
+    def test_renders_from_stdin_and_feeds_it_the_partial_track(self, test_prefs, tmp_path):
+        partial = tmp_path / "x.partial.pcm"
+        partial.write_bytes(b"pcm")
+        rm = self._manager(test_prefs, _separator(track=None, partial=str(partial)))
+        rm._fr = _make_mock_fr(tmp_dir=str(tmp_path))
+
+        with patch("pikaraoke.lib.rendition_manager.build_audio_only_ffmpeg_cmd") as build:
+            with patch("pikaraoke.lib.rendition_manager.Thread") as thread:
+                rm._launch_render(rm._fr, Rendition(0, False))
+
+        assert build.call_args.kwargs["audio_from_stdin"] is True
+        assert build.call_args.args[-1] is None
+        assert any(c.kwargs["target"] == rm._follow for c in thread.call_args_list)
+        assert Rendition(0, False) in rm._following
+
+    def test_feeds_everything_and_closes_once_separation_finishes(self, test_prefs, tmp_path):
+        partial = tmp_path / "x.partial.pcm"
+        partial.write_bytes(b"first part")
+        separator = _separator(track=None, partial=str(partial))
+        rm = self._manager(test_prefs, separator)
+        stdin = FakeStdin()
+        writes = iter([b" second part", b" last part"])
+
+        def keep_writing(_seconds):
+            # The separator appends between polls, then finishes after the last part.
+            with open(partial, "ab") as f:
+                chunk = next(writes, None)
+                if chunk is None:
+                    separator.partial_track.return_value = None
+                    return
+                f.write(chunk)
+
+        with patch("pikaraoke.lib.rendition_manager.time.sleep", side_effect=keep_writing):
+            rm._follow(
+                open(partial, "rb"), str(partial), MagicMock(stdin=stdin), Rendition(0, False)
+            )
+
+        assert bytes(stdin.written) == b"first part second part last part"
+        assert stdin.closed
+
+    def test_picks_up_what_was_written_just_before_separation_finished(self, test_prefs, tmp_path):
+        """The last chunk can land between the follower's read and its check that
+        separation is done; it must still be delivered."""
+        partial = tmp_path / "x.partial.pcm"
+        partial.write_bytes(b"")
+        separator = _separator(track=None, partial=str(partial))
+        rm = self._manager(test_prefs, separator)
+        stdin = FakeStdin()
+
+        def finish_right_after_the_read(_song):
+            with open(partial, "ab") as f:
+                f.write(b"final chunk")
+            return None
+
+        separator.partial_track.side_effect = finish_right_after_the_read
+        rm._follow(open(partial, "rb"), str(partial), MagicMock(stdin=stdin), Rendition(0, False))
+
+        assert bytes(stdin.written) == b"final chunk"
+
+    def test_stops_quietly_when_the_rendition_was_killed(self, test_prefs, tmp_path):
+        partial = tmp_path / "x.partial.pcm"
+        partial.write_bytes(b"data")
+        rm = self._manager(test_prefs, _separator(track=None, partial=str(partial)))
+        stdin = FakeStdin(broken=True)
+
+        rm._follow(open(partial, "rb"), str(partial), MagicMock(stdin=stdin), Rendition(0, False))
+
+        assert stdin.closed
+
+    def test_stops_when_the_song_ends(self, test_prefs, tmp_path):
+        partial = tmp_path / "x.partial.pcm"
+        partial.write_bytes(b"")
+        rm = self._manager(test_prefs, _separator(track=None, partial=str(partial)))
+        rm._stop_event.set()
+        stdin = FakeStdin()
+
+        rm._follow(open(partial, "rb"), str(partial), MagicMock(stdin=stdin), Rendition(0, False))
+
+        assert stdin.closed
+
+    def test_uses_the_cached_track_if_the_partial_one_was_just_cleaned_up(
+        self, test_prefs, tmp_path
+    ):
+        """Separation can finish, and its partial track be deleted, between the lookup
+        and opening it: the finished track is there by then."""
+        separator = _separator(track=None, partial=str(tmp_path / "gone.partial.pcm"))
+        rm = self._manager(test_prefs, separator)
+
+        with patch(
+            "pikaraoke.lib.rendition_manager.open", side_effect=FileNotFoundError, create=True
+        ):
+            separator.cached_track.side_effect = [None, "/stems/x.no_vocals.mp3"]
+            assert rm._open_no_vocals() == ("/stems/x.no_vocals.mp3", None)
+
+
+class TestPacingAroundFollowedTracks:
+    """A vocals-off rendition reading a track still being separated is held back by
+    separation, not CPU, so pacing must neither freeze it nor hand it the slot."""
+
+    @staticmethod
+    def _rm(prefs, tmp_path):
+        rm = RenditionManager(prefs, vocal_separator=_separator())
+        window = [Rendition(0), Rendition(0, False), Rendition(1)]
+        rm._window = window
+        rm._audio_processes = {r: MagicMock(**{"poll.return_value": None}) for r in window}
+        rm._rendering = set(window)
+        rm._rendered_seconds = lambda fr, r: 300 if r == Rendition(0) else 0
+        rm._following = {Rendition(0, False)}
+        rm._position = 10
+        return rm, _make_mock_fr(tmp_dir=str(tmp_path))
+
+    def test_a_followed_rendition_does_not_take_the_slot(self, test_prefs, tmp_path):
+        rm, fr = self._rm(test_prefs, tmp_path)
+
+        assert rm._neediest(fr, 60) == Rendition(1)
+
+    def test_a_followed_rendition_is_never_frozen(self, test_prefs, tmp_path):
+        rm, fr = self._rm(test_prefs, tmp_path)
+
+        with patch.object(rm, "_suspend") as mock_suspend, patch.object(rm, "_resume"):
+            rm._pace_once(fr)
+
+        assert Rendition(0, False) not in {c.args[0] for c in mock_suspend.call_args_list}
+
+    def test_following_ends_when_separation_finishes(self, test_prefs, tmp_path):
+        partial = tmp_path / "x.partial.pcm"
+        partial.write_bytes(b"pcm")
+        separator = _separator(track=None, partial=None)
+        rm = RenditionManager(test_prefs, vocal_separator=separator)
+        rm._source_path = "/songs/Song---abc12345678.mp4"
+        rm._following = {Rendition(0, False)}
+
+        rm._follow(
+            open(partial, "rb"), str(partial), MagicMock(stdin=FakeStdin()), Rendition(0, False)
+        )
+
+        assert rm._following == set()
