@@ -26,6 +26,12 @@ def main() -> None:
     bin_dir = os.path.join(bundle_dir, "bin")
     os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
 
+    if sys.argv[1:2] == ["--diag-file"]:  # TEMPORARY diagnostic
+        path = sys.argv[2]
+        sys.argv = [path]
+        with open(path, encoding="utf-8") as f:
+            exec(compile(f.read(), path, "exec"), {"__name__": "__main__"})
+        return
     if not run_module_from_argv(sys.argv):
         from pikaraoke.app import main as app_main
 
