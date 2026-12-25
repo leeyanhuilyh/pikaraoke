@@ -1,5 +1,6 @@
 """Video streaming routes for transcoded media playback."""
 
+import logging
 import os
 import re
 import time
@@ -16,22 +17,35 @@ from pikaraoke.lib.file_resolver import FileResolver, get_tmp_dir
 
 stream_bp = Blueprint("stream", __name__)
 
-# ffmpeg updates a playlist by renaming a fresh copy over it, and Windows refuses
-# to open the file for the moment that takes.
-PLAYLIST_READ_ATTEMPTS = 20
+# ffmpeg updates a playlist by renaming a fresh copy over it, and on Windows the
+# file can't be opened while that is under way. Pacing can suspend a render in
+# the middle of it, which keeps the file locked until the render resumes, so
+# the last copy read is served meanwhile: it still covers everything rendered.
+PLAYLIST_READ_ATTEMPTS = 5
 PLAYLIST_READ_RETRY_SECONDS = 0.05
+PLAYLISTS_KEPT = 64  # a song has at most 27 playlists: video and 26 audio renditions
+_last_playlists: dict[str, str] = {}
 
 
 def read_playlist(file_path: str) -> str:
     """Read an HLS playlist that ffmpeg may be replacing at this very moment."""
-    for _attempt in range(PLAYLIST_READ_ATTEMPTS - 1):
+    for attempt in range(PLAYLIST_READ_ATTEMPTS):
         try:
             with open(file_path, "r") as f:
-                return f.read()
+                content = f.read()
+            break
         except PermissionError:
+            if attempt == PLAYLIST_READ_ATTEMPTS - 1:
+                if file_path in _last_playlists:
+                    logging.debug(f"Serving the last copy of locked playlist {file_path}")
+                    return _last_playlists[file_path]
+                raise
             time.sleep(PLAYLIST_READ_RETRY_SECONDS)
-    with open(file_path, "r") as f:
-        return f.read()
+    _last_playlists.pop(file_path, None)
+    _last_playlists[file_path] = content
+    if len(_last_playlists) > PLAYLISTS_KEPT:
+        del _last_playlists[next(iter(_last_playlists))]
+    return content
 
 
 # Serves HLS playlist file - explicit .m3u8 extension
