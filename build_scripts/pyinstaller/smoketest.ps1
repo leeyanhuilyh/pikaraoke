@@ -62,9 +62,6 @@ try {
     $played = $LASTEXITCODE -eq 0
 } finally {
     Write-Host "PiKaraoke still running: $(-not $proc.HasExited)"
-    # ffmpeg writes each playlist as .tmp and renames it; a leftover .tmp is a failed rename
-    Get-ChildItem (Join-Path $env:TEMP $proc.Id) -Filter *.tmp -ErrorAction SilentlyContinue |
-        ForEach-Object { Write-Host "Leftover: $($_.Name)" }
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     Get-Content play-err.log -Tail 60 | Write-Host
