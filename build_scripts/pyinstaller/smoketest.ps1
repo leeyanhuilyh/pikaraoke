@@ -39,24 +39,31 @@ $results = [ordered]@{
 $results | Format-Table -AutoSize | Out-String | Write-Host
 if ($results.Values -contains $false) { throw "The standalone build could not run yt-dlp" }
 
-# Playback: a generated song, fetched for 45 s the way the browser player does
+# Playback: a generated four-minute .webm song (which, unlike .mp4, is transcoded),
+# with vocal separation on, fetched for 90 s the way the browser player does
 Write-Host "--- playback ---" -ForegroundColor Cyan
 $songs = Join-Path $env:TEMP "pikaraoke-smoke-songs"
 New-Item -ItemType Directory -Force -Path $songs | Out-Null
 $ffmpeg = Join-Path (Split-Path $App) "_internal\bin\ffmpeg.exe"
-& $ffmpeg -v error -y -f lavfi -i "testsrc=size=640x360:rate=25" -f lavfi -i "sine=frequency=330" `
-    -t 60 -c:v libx264 -preset ultrafast -c:a aac -shortest (Join-Path $songs "Smoke Test---abcdefghijk.mp4")
-$proc = Start-Process $App -ArgumentList "--headless", "-p", $port, "-d", $songs -PassThru `
+& $ffmpeg -v error -y -f lavfi -i "testsrc=size=1280x720:rate=30" -f lavfi -i "sine=frequency=330" `
+    -t 240 -c:v libvpx -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus -shortest `
+    (Join-Path $songs "Smoke Test---abcdefghijk.webm")
+$config = Join-Path $songs "smoke-config.ini"
+Set-Content -Path $config -Value "[USERPREFERENCES]`nvocal_separation = background"
+$proc = Start-Process $App -ArgumentList "--headless", "-p", $port, "-d", $songs, "--config-file-path", $config -PassThru `
     -RedirectStandardOutput play-out.log -RedirectStandardError play-err.log
 try {
     for ($i = 0; $i -lt 60 -and -not (Select-String -Path play-err.log -Pattern "Connect the player host" -Quiet); $i++) {
         Start-Sleep -Seconds 1
     }
     curl.exe -s -o NUL -X POST "http://127.0.0.1:$port/queue/addrandom/1"
-    python (Join-Path $PSScriptRoot "play_check.py") "http://127.0.0.1:$port" 45
+    python (Join-Path $PSScriptRoot "play_check.py") "http://127.0.0.1:$port" 90
     $played = $LASTEXITCODE -eq 0
 } finally {
     Write-Host "PiKaraoke still running: $(-not $proc.HasExited)"
+    # ffmpeg writes each playlist as .tmp and renames it; a leftover .tmp is a failed rename
+    Get-ChildItem (Join-Path $env:TEMP $proc.Id) -Filter *.tmp -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "Leftover: $($_.Name)" }
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     Get-Content play-err.log -Tail 60 | Write-Host
