@@ -37,6 +37,10 @@ jobs:
         UV_PYTHON_PREFERENCE: only-system  # PyInstaller is most reliable on python.org builds
       run: .\build_scripts\pyinstaller\build.ps1
 
+    - name: Smoke test
+      shell: pwsh
+      run: .\build_scripts\pyinstaller\smoketest.ps1
+
     - name: Upload the folder
       uses: actions/upload-artifact@v4
       with:
