@@ -290,6 +290,10 @@ def build_video_only_ffmpeg_cmd(
         **({"pix_fmt": "yuv420p"} if is_cdg else {}),
         **{"fps_mode": "cfr", "avoid_negative_ts": "make_zero"},
     )
+    # Nothing reads this process's output either. Transcoding a non-mp4 song runs
+    # long enough for ffmpeg's progress line to fill the pipe, which on Windows
+    # holds only a few KB, and the frozen render stops the song.
+    output = output.global_args("-nostats", "-loglevel", "error")
 
     args = output.get_args()
     logging.debug(f"COMMAND: ffmpeg " + " ".join(args))

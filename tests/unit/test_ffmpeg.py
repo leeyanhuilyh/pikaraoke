@@ -203,6 +203,15 @@ class TestBuildVideoOnlyFfmpegCmd:
         assert "-hls_fmp4_init_filename" in args
         assert args[args.index("-hls_fmp4_init_filename") + 1] == "out_video_init.mp4"
 
+    def test_never_prints_progress_nobody_reads(self):
+        """A transcode's progress line would fill its unread pipe and freeze the video."""
+        args = build_video_only_ffmpeg_cmd(
+            _make_fr(), "/tmp/out_video.m3u8", "/tmp/out_video_%03d.m4s", "out_video_init.mp4"
+        ).get_args()
+
+        assert "-nostats" in args
+        assert args[args.index("-loglevel") + 1] == "error"
+
     def test_mp4_source_copies_video_codec(self):
         args = build_video_only_ffmpeg_cmd(
             _make_fr(file_extension=".mp4"),

@@ -369,6 +369,16 @@ class TestUpgradeYoutubedl:
     """Tests for the upgrade_youtubedl function."""
 
     @patch("pikaraoke.lib.youtube_dl.get_youtubedl_version", return_value="2024.02.01")
+    def test_standalone_build_skips_upgrade(self, mock_version):
+        """yt-dlp's self-update would overwrite pikaraoke.exe, so the build never runs it."""
+        with (
+            patch("pikaraoke.lib.youtube_dl.is_frozen", return_value=True),
+            patch("subprocess.check_output") as mock_check,
+        ):
+            assert upgrade_youtubedl() == "2024.02.01"
+        mock_check.assert_not_called()
+
+    @patch("pikaraoke.lib.youtube_dl.get_youtubedl_version", return_value="2024.02.01")
     def test_successful_self_upgrade(self, mock_version):
         """Test successful self-upgrade via yt-dlp -U."""
         with patch("subprocess.check_output", return_value=b"Updated to 2024.02.01"):
