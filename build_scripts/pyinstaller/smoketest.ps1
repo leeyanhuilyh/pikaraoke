@@ -56,6 +56,7 @@ try {
     for ($i = 0; $i -lt 60 -and -not (Select-String -Path play-err.log -Pattern "Connect the player host" -Quiet); $i++) {
         Start-Sleep -Seconds 1
     }
+    python -m pip install --quiet "python-socketio[client]"
     curl.exe -s -o NUL -X POST "http://127.0.0.1:$port/queue/addrandom/1"
     python (Join-Path $PSScriptRoot "play_check.py") "http://127.0.0.1:$port" 90
     $played = $LASTEXITCODE -eq 0
