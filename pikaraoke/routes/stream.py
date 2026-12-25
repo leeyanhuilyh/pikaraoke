@@ -16,6 +16,23 @@ from pikaraoke.lib.file_resolver import FileResolver, get_tmp_dir
 
 stream_bp = Blueprint("stream", __name__)
 
+# ffmpeg updates a playlist by renaming a fresh copy over it, and Windows refuses
+# to open the file for the moment that takes.
+PLAYLIST_READ_ATTEMPTS = 20
+PLAYLIST_READ_RETRY_SECONDS = 0.05
+
+
+def read_playlist(file_path: str) -> str:
+    """Read an HLS playlist that ffmpeg may be replacing at this very moment."""
+    for _attempt in range(PLAYLIST_READ_ATTEMPTS - 1):
+        try:
+            with open(file_path, "r") as f:
+                return f.read()
+        except PermissionError:
+            time.sleep(PLAYLIST_READ_RETRY_SECONDS)
+    with open(file_path, "r") as f:
+        return f.read()
+
 
 # Serves HLS playlist file - explicit .m3u8 extension
 @stream_bp.route("/stream/<id>.m3u8")
@@ -42,9 +59,7 @@ def stream_playlist(id):
     if os.path.exists(file_path):
         # Read file content and return with no-cache headers
         # This is critical for iOS Safari which aggressively caches playlists
-        with open(file_path, "r") as f:
-            content = f.read()
-        response = make_response(content)
+        response = make_response(read_playlist(file_path))
         response.headers["Content-Type"] = "application/vnd.apple.mpegurl"
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response.headers["Pragma"] = "no-cache"
