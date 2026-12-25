@@ -14,11 +14,11 @@ function Test-Start([string]$label, [hashtable]$redirect) {
         $info = ""
         for ($i = 0; $i -lt 60 -and $info -notmatch "yt-dlp version"; $i++) {
             Start-Sleep -Seconds 1
-            $info = curl.exe -s "http://localhost:$port/info" | Out-String
+            $info = curl.exe -s "http://127.0.0.1:$port/info" | Out-String
         }
         $version = [regex]::Match($info, "yt-dlp version:</u>\s*([^<\r\n]+)").Groups[1].Value.Trim()
         Write-Host "yt-dlp version shown: '$version'"
-        $search = curl.exe -s -o NUL -w "%{http_code}" "http://localhost:${port}/search?search_string=test&non_karaoke=true"
+        $search = curl.exe -s -o NUL -w "%{http_code}" "http://127.0.0.1:${port}/search?search_string=test&non_karaoke=true"
         Write-Host "search returned HTTP $search"
         # Search reaches YouTube, which can turn CI machines away, so only report it
         return $version -match "^\d{4}\.\d{2}\.\d{2}"
@@ -52,13 +52,14 @@ try {
     for ($i = 0; $i -lt 60 -and -not (Select-String -Path play-err.log -Pattern "Connect the player host" -Quiet); $i++) {
         Start-Sleep -Seconds 1
     }
-    curl.exe -s -o NUL -X POST "http://localhost:$port/queue/addrandom/1"
-    python (Join-Path $PSScriptRoot "play_check.py") "http://localhost:$port" 45
+    curl.exe -s -o NUL -X POST "http://127.0.0.1:$port/queue/addrandom/1"
+    python (Join-Path $PSScriptRoot "play_check.py") "http://127.0.0.1:$port" 45
     $played = $LASTEXITCODE -eq 0
 } finally {
+    Write-Host "PiKaraoke still running: $(-not $proc.HasExited)"
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
-    Get-Content play-err.log | Select-String -Pattern "ERROR|WARNING|Error|Traceback|denied" -Context 0, 3 | Write-Host
+    Get-Content play-err.log -Tail 60 | Write-Host
 }
 $problems = Select-String -Path play-err.log -Pattern "PermissionError|Permission denied|Traceback" -Quiet
 if (-not $played -or $problems) { throw "The standalone build could not play a song through" }

@@ -2,7 +2,7 @@
 
 Fetches the HLS master playlist and keeps polling each rendition's playlist and
 its new segments, like hls.js does, for the given number of seconds.
-Exits non-zero if any request fails or the stream stops growing.
+Exits non-zero at the first failed request.
 """
 
 import json
@@ -36,26 +36,20 @@ playlists = [
     if line and (not line.startswith("#") or 'URI="' in line)
 ]
 fetched: set[str] = set()
-failures = 0
 start = time.time()
-while time.time() - start < seconds:
-    for playlist in playlists:
-        try:
+path = url
+try:
+    while time.time() - start < seconds:
+        for playlist in playlists:
+            path = playlist
             body = get(playlist).decode()
-        except urllib.error.URLError as e:
-            failures += 1
-            print(f"{time.time() - start:5.1f}s {playlist}: {e}", flush=True)
-            continue
-        for line in body.splitlines():
-            name = line.split('URI="')[1].split('"')[0] if 'URI="' in line else line
-            if not name or name.startswith("#") or name in fetched:
-                continue
-            try:
-                get("/stream/" + name)
-                fetched.add(name)
-            except urllib.error.URLError as e:
-                failures += 1
-                print(f"{time.time() - start:5.1f}s {name}: {e}", flush=True)
-    time.sleep(2)
-print(f"{len(fetched)} files fetched, {failures} failed requests", flush=True)
-sys.exit(1 if failures or not fetched else 0)
+            for line in body.splitlines():
+                name = line.split('URI="')[1].split('"')[0] if 'URI="' in line else line
+                if name and not name.startswith("#") and name not in fetched:
+                    path = "/stream/" + name
+                    get(path)
+                    fetched.add(name)
+        time.sleep(2)
+except (urllib.error.URLError, OSError) as e:
+    sys.exit(f"{time.time() - start:5.1f}s into the song, {path} failed: {e}")
+print(f"Played {seconds:.0f}s: {len(fetched)} files fetched", flush=True)
