@@ -33,9 +33,29 @@ def keep_std_handles_in_step() -> None:
         ctypes.cdll.ucrtbase._set_app_type(1)  # _crt_console_app
 
 
+def disable_quick_edit() -> None:
+    """Stop a click in the console window from freezing the app.
+
+    With QuickEdit on, selecting text in the console pauses every write to it
+    until Enter or Esc, and the server blocks on its next log line.
+    """
+    if sys.platform != "win32":
+        return
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetStdHandle.restype = ctypes.c_void_p
+    console_input = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+    mode = ctypes.c_uint32()
+    if not kernel32.GetConsoleMode(ctypes.c_void_p(console_input), ctypes.byref(mode)):
+        return  # no console, e.g. input redirected
+    enable_extended_flags, enable_quick_edit_mode = 0x80, 0x40
+    new_mode = (mode.value | enable_extended_flags) & ~enable_quick_edit_mode
+    kernel32.SetConsoleMode(ctypes.c_void_p(console_input), new_mode)
+
+
 def main() -> None:
     """Put the bundled tools on PATH, then run a helper module or the app."""
     keep_std_handles_in_step()
+    disable_quick_edit()
     # ffmpeg and deno, found by name exactly like installed tools
     bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     bin_dir = os.path.join(bundle_dir, "bin")
