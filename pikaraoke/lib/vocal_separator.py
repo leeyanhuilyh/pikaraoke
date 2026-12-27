@@ -15,12 +15,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections import deque
 
 from gevent import Greenlet, sleep, spawn
 from gevent.event import Event
@@ -51,6 +53,17 @@ MP3_BITRATE = "192k"
 # mode. Separation then runs faster than playback, so it stays ahead from here.
 PLAYBACK_HEAD_START_SECONDS = 15
 HEAD_START_TIMEOUT_SECONDS = 180
+
+# How far the vocals-removed track must be ahead of the playhead to switch to
+# it: the player's own lookahead, plus the ~6s the track grows by at a time
+# (one model chunk), plus a segment of slack.
+VOCALS_OFF_MARGIN_SECONDS = 15
+# Separation speed is measured over this much recent time, so a laptop that
+# slows down as it heats up is judged on how fast it separates now.
+RATE_WINDOW_SECONDS = 30
+# Less than this and one model chunk more or less skews the estimate too far.
+RATE_MIN_SPAN_SECONDS = 10
+PROGRESS_POLL_SECONDS = 0.5
 
 _NO_VOCALS_SUFFIX = ".no_vocals.mp3"
 _FINGERPRINT_SUFFIX = ".json"
@@ -111,6 +124,9 @@ class VocalSeparator:
         self._current: str | None = None
         self._process: subprocess.Popen | None = None
         self._interrupted = False
+        # (time, seconds separated) each time the current song's track grew,
+        # over the last RATE_WINDOW_SECONDS.
+        self._progress: deque[tuple[float, float]] = deque()
 
     def start(self) -> None:
         """Start the background separation worker.
@@ -173,6 +189,58 @@ class VocalSeparator:
             return os.path.getsize(partial) / PCM_BYTES_PER_SECOND
         except OSError:
             return 0.0
+
+    def separation_rate(self, song_path: str) -> float | None:
+        """Seconds of track separated per second lately, or None until that can be told.
+
+        Measured up to now rather than to the last time the track grew, so a
+        separation that has stalled reads as slowing down.
+        """
+        if song_path != self._current or len(self._progress) < 2:
+            return None
+        first_time, first_seconds = self._progress[0]
+        _last_time, last_seconds = self._progress[-1]
+        span = time.monotonic() - first_time
+        if span < RATE_MIN_SPAN_SECONDS:
+            return None
+        return (last_seconds - first_seconds) / span
+
+    def seconds_until_vocals_off(
+        self, song_path: str, position: float, duration: float | None
+    ) -> float | None:
+        """How long until the vocals-removed track can be switched to at `position`.
+
+        Being ahead of the playhead right now isn't enough: on a slow laptop
+        separation can run slower than the song plays, and the player then
+        catches up with the end of the track and freezes. So the track has to
+        be VOCALS_OFF_MARGIN_SECONDS ahead, and separation has to finish
+        before the playhead would catch it up.
+
+        Returns 0 when it can be switched to now, an estimate in seconds when
+        separation will get far enough ahead, math.inf when it is too early to
+        tell, and None when separation won't keep ahead of this song at all.
+        """
+        if self.cached_track(song_path):
+            return 0.0
+        if song_path != self._current:
+            return math.inf if song_path in self._pending else None
+        rate = self.separation_rate(song_path)
+        if rate is None:
+            return math.inf
+        ready = self.seconds_ready(song_path)
+        if duration:
+            finishes_in = (duration - ready) / rate if rate > 0 else math.inf
+            if finishes_in > duration - position - VOCALS_OFF_MARGIN_SECONDS:
+                return None
+        elif rate <= 1:
+            return None
+        ahead = ready - position
+        if ahead >= VOCALS_OFF_MARGIN_SECONDS:
+            return 0.0
+        if rate <= 1:
+            # Only just short of the end, with separation all but done.
+            return math.inf
+        return (VOCALS_OFF_MARGIN_SECONDS - ahead) / (rate - 1)
 
     def remove_cached(self, song_path: str) -> None:
         """Delete a song's cached track, so deleting a song reclaims its space."""
@@ -287,7 +355,12 @@ class VocalSeparator:
         lower_priority(self._process)
         self._events.emit("vocals_separating", song_path)
 
-        output, _unused = self._process.communicate()
+        self._progress.clear()
+        sampler = spawn(self._track_progress, partial)
+        try:
+            output, _unused = self._process.communicate()
+        finally:
+            sampler.kill()
         if self._interrupted:
             return
         if self._process.returncode != 0:
@@ -301,6 +374,20 @@ class VocalSeparator:
             encoded = os.path.join(work_dir, "no_vocals.mp3")
             if _encode_mp3(partial, encoded):
                 self._store(song_path, encoded, fingerprint)
+
+    def _track_progress(self, partial: str) -> None:
+        """Note each time the partial track grows, for separation_rate."""
+        while True:
+            try:
+                seconds = os.path.getsize(partial) / PCM_BYTES_PER_SECOND
+            except OSError:
+                seconds = 0.0
+            now = time.monotonic()
+            if seconds > 0 and (not self._progress or seconds > self._progress[-1][1]):
+                self._progress.append((now, seconds))
+            while len(self._progress) > 2 and now - self._progress[0][0] > RATE_WINDOW_SECONDS:
+                self._progress.popleft()
+            sleep(PROGRESS_POLL_SECONDS)
 
     def _sweep_partials(self) -> None:
         """Delete partial tracks no longer being written.

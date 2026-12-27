@@ -1,6 +1,7 @@
 """Core karaoke engine for managing songs, queue, and playback."""
 
 import logging
+import math
 import os
 import socket
 import subprocess
@@ -41,6 +42,11 @@ from pikaraoke.lib.vocal_separator import BEFORE_PLAY, OFF, VocalSeparator
 from pikaraoke.lib.youtube_dl import get_youtubedl_version, upgrade_youtubedl
 from pikaraoke.version import __version__ as VERSION
 
+# How often a waiting vocals-off request checks on separation, and how long it
+# keeps waiting before giving up.
+VOCALS_OFF_POLL_SECONDS = 1
+VOCALS_OFF_WAIT_TIMEOUT_SECONDS = 300
+
 
 class SongInUseError(Exception):
     """Raised when a rename targets the file playback has claimed."""
@@ -72,6 +78,9 @@ class Karaoke:
     # Title of the song being separated ahead of playback, shown on the splash
     # screen. Separate from now_playing, which is empty until playback starts.
     separating_title: str | None = None
+    # Set to cancel a vocals-off request still waiting for separation to get
+    # far enough ahead (see set_vocals).
+    _vocals_off_request: threading.Event | None = None
     volume: float
 
     qr_code_path: str | None = None
@@ -612,18 +621,34 @@ class Karaoke:
     def set_vocals(self, vocals_on: bool) -> bool:
         """Switch the current song's vocals on or off without restarting playback.
 
+        Turning vocals off while the song is still being separated waits until
+        separation is far enough ahead to stay ahead, then switches by itself:
+        switching sooner lets the player catch up with the end of the track,
+        which freezes the song.
+
         Returns:
-            True if the switch was made, False if this song can't switch (yet).
+            True if the switch was made now, False if it was refused or is waiting.
         """
+        self._cancel_vocals_off_request()
         pc = self.playback_controller
-        # The second check refuses too: while the vocals-off track is still
-        # catching up with the playhead, switching to it would stall the player.
-        if not pc.can_switch_vocals(vocals_on) or not pc.prepare_switch(
-            pc.now_playing_transpose, vocals_on
-        ):
-            # MSG: Message shown when the vocals button is used before the song's vocals have been separated
-            self.log_and_send(_("Vocals can't be switched for this song yet"), "danger")
-            return False
+        if not pc.can_switch_vocals(vocals_on):
+            return self._refuse_vocals_switch()
+        if not vocals_on:
+            wait = pc.vocals_off_wait()
+            if wait is None:
+                return self._refuse_vocals_off_too_slow()
+            if wait > 0:
+                self._switch_vocals_off_when_ready(wait)
+                return False
+        return self._switch_vocals(vocals_on)
+
+    def _switch_vocals(self, vocals_on: bool) -> bool:
+        """Make the switch, unless the track isn't rendered far enough yet."""
+        pc = self.playback_controller
+        # While the vocals-off track is still being rendered up to the playhead,
+        # switching to it would stall the player, so this refuses too.
+        if not pc.prepare_switch(pc.now_playing_transpose, vocals_on):
+            return self._refuse_vocals_switch()
         pc.now_playing_vocals = vocals_on
         if vocals_on:
             # MSG: Message shown after the song's vocals are switched back on
@@ -633,6 +658,62 @@ class Karaoke:
             self.log_and_send(_("Vocals off"))
         self.events.emit("now_playing_update")
         return True
+
+    def _refuse_vocals_switch(self) -> bool:
+        # MSG: Message shown when the vocals button is used before the song's vocals have been separated
+        self.log_and_send(_("Vocals can't be switched for this song yet"), "danger")
+        return False
+
+    def _refuse_vocals_off_too_slow(self) -> bool:
+        self.log_and_send(
+            # MSG: Message shown when this computer separates the song's vocals slower than the song plays, so turning them off would freeze it. Next time the song is played its vocals are ready.
+            _(
+                "Vocals can't be turned off for this song: this computer is separating them slower than the song plays"
+            ),
+            "danger",
+        )
+        return False
+
+    def _cancel_vocals_off_request(self) -> None:
+        if self._vocals_off_request is not None:
+            self._vocals_off_request.set()
+            self._vocals_off_request = None
+
+    def _switch_vocals_off_when_ready(self, wait: float) -> None:
+        """Tell the singer how long vocals off will take, then switch once it's safe."""
+        if math.isinf(wait):
+            # MSG: Message shown when vocals off was pressed while the song's vocals are still being separated, and how long that will take isn't known yet
+            self.log_and_send(_("Vocals will turn off once separation is far enough ahead"))
+        else:
+            # MSG: Message shown when vocals off was pressed while the song's vocals are still being separated, followed by roughly how many seconds until they turn off
+            self.log_and_send(_("Vocals will turn off in about %s seconds") % math.ceil(wait))
+        cancel = threading.Event()
+        self._vocals_off_request = cancel
+        threading.Thread(
+            target=self._await_vocals_off,
+            args=(cancel, self.playback_controller.now_playing_url),
+            daemon=True,
+        ).start()
+
+    def _await_vocals_off(self, cancel: threading.Event, stream_url: str | None) -> None:
+        """Switch vocals off as soon as separation can keep ahead, unless the
+        singer changed their mind or the song changed meanwhile."""
+        deadline = time.monotonic() + VOCALS_OFF_WAIT_TIMEOUT_SECONDS
+        while not cancel.wait(VOCALS_OFF_POLL_SECONDS):
+            pc = self.playback_controller
+            if pc.now_playing_url != stream_url:
+                return
+            wait = pc.vocals_off_wait()
+            if wait == 0:
+                if self._vocals_off_request is cancel:
+                    self._vocals_off_request = None
+                self._switch_vocals(False)
+                return
+            if wait is None or time.monotonic() >= deadline:
+                if self._vocals_off_request is cancel:
+                    self._vocals_off_request = None
+                self._refuse_vocals_off_too_slow()
+                return
 
     def volume_change(self, vol_level: float) -> bool:
         """Set the volume level.

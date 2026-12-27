@@ -673,6 +673,21 @@ class TestPlaybackControllerVocals:
 
         pc.rendition_manager.ensure_switchable.assert_called_once_with(1, False, position=42)
 
+    def test_vocals_off_wait_is_judged_at_the_playhead(self, test_prefs):
+        pc = self._controller(test_prefs)
+        pc._using_rendition_manager = True
+        pc.now_playing_position = 42
+        pc.rendition_manager.vocals_off_wait = MagicMock(return_value=5.0)
+
+        assert pc.vocals_off_wait() == 5.0
+
+        pc.rendition_manager.vocals_off_wait.assert_called_once_with(42)
+
+    def test_no_vocals_off_wait_when_the_rendition_manager_is_not_active(self, test_prefs):
+        pc = self._controller(test_prefs)
+
+        assert pc.vocals_off_wait() is None
+
     def test_now_playing_reports_the_state_and_whether_the_button_works(self, test_prefs):
         pc = self._controller(test_prefs)
         pc._using_rendition_manager = True

@@ -1,6 +1,7 @@
 """Unit tests for vocal_separator module."""
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ from pikaraoke.lib.vocal_separator import (
     BACKGROUND,
     BEFORE_PLAY,
     OFF,
+    VOCALS_OFF_MARGIN_SECONDS,
     VocalSeparator,
     _encode_mp3,
     stems_dir,
@@ -211,6 +213,113 @@ class TestProgress:
 
     def test_a_song_not_being_separated_has_nothing_ready(self, separator, songs_dir):
         assert separator.seconds_ready(make_song(songs_dir)) == 0
+
+
+def write_partial(separator: VocalSeparator, seconds: float) -> None:
+    os.makedirs(stems_dir(separator._songs_dir), exist_ok=True)
+    with open(partial_path(separator), "wb") as f:
+        f.write(b"\0" * int(PCM_BYTES_PER_SECOND * seconds))
+
+
+class TestSeparationRate:
+    @staticmethod
+    def _separating(separator, songs_dir, samples, now):
+        song = make_song(songs_dir)
+        separator._current = song
+        separator._progress.extend(samples)
+        patcher = patch("pikaraoke.lib.vocal_separator.time.monotonic", return_value=now)
+        return song, patcher
+
+    def test_seconds_separated_per_second_up_to_now(self, separator, songs_dir):
+        song, clock = self._separating(separator, songs_dir, [(100, 6), (106, 18)], now=112)
+        with clock:
+            assert separator.separation_rate(song) == 1.0
+
+    def test_a_stalled_separation_reads_as_slowing_down(self, separator, songs_dir):
+        song, clock = self._separating(separator, songs_dir, [(100, 6), (106, 18)], now=124)
+        with clock:
+            assert separator.separation_rate(song) == 0.5
+
+    def test_unknown_until_long_enough_to_judge(self, separator, songs_dir):
+        song, clock = self._separating(separator, songs_dir, [(100, 6), (103, 12)], now=104)
+        with clock:
+            assert separator.separation_rate(song) is None
+
+    def test_unknown_for_a_song_not_separating(self, separator, songs_dir):
+        _song, clock = self._separating(separator, songs_dir, [(100, 6), (106, 18)], now=112)
+        with clock:
+            assert separator.separation_rate(make_song(songs_dir, "B---bbbbbbbbbbb.mp4")) is None
+
+    def test_progress_notes_only_growth(self, separator, songs_dir):
+        separator._current = make_song(songs_dir)
+        write_partial(separator, 6)
+        # The track grows to 12s, then doesn't grow by the next poll.
+        sizes = iter([12, 12])
+
+        def poll(_seconds):
+            seconds = next(sizes, None)
+            if seconds is None:
+                raise StopIteration
+            write_partial(separator, seconds)
+
+        with patch("pikaraoke.lib.vocal_separator.sleep", side_effect=poll):
+            with pytest.raises(StopIteration):
+                separator._track_progress(partial_path(separator))
+
+        assert [seconds for _t, seconds in separator._progress] == [6, 12]
+
+
+class TestSecondsUntilVocalsOff:
+    """Whether the vocals-off track can be switched to without the song catching it up."""
+
+    @staticmethod
+    def _separating(separator, songs_dir, ready, rate):
+        song = make_song(songs_dir)
+        separator._current = song
+        write_partial(separator, ready)
+        return song, patch.object(separator, "separation_rate", return_value=rate)
+
+    def test_now_for_a_separated_song(self, separator, songs_dir):
+        song = make_song(songs_dir)
+        write_cache(separator, song)
+        assert separator.seconds_until_vocals_off(song, 100, 200) == 0
+
+    def test_now_once_far_enough_ahead_and_fast_enough(self, separator, songs_dir):
+        song, rate = self._separating(separator, songs_dir, ready=60, rate=3)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 30, 200) == 0
+
+    def test_too_early_to_tell_before_the_speed_is_known(self, separator, songs_dir):
+        song, rate = self._separating(separator, songs_dir, ready=12, rate=None)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 2, 200) == math.inf
+
+    def test_estimates_the_wait_while_still_catching_up(self, separator, songs_dir):
+        """At 3x it gains two seconds on the song every second it runs."""
+        song, rate = self._separating(separator, songs_dir, ready=20, rate=3)
+        with rate:
+            wait = separator.seconds_until_vocals_off(song, 15, 200)
+        assert wait == (VOCALS_OFF_MARGIN_SECONDS - 5) / 2
+
+    def test_never_when_the_song_would_catch_up_before_separation_ends(self, separator, songs_dir):
+        """Ahead now, but separating slower than the song plays: the player would run
+        into the end of the track partway through and freeze."""
+        song, rate = self._separating(separator, songs_dir, ready=60, rate=0.8)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 20, 240) is None
+
+    def test_slower_than_the_song_is_fine_when_it_finishes_first(self, separator, songs_dir):
+        song, rate = self._separating(separator, songs_dir, ready=200, rate=0.8)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 100, 240) == 0
+
+    def test_too_early_to_tell_for_a_song_waiting_its_turn(self, separator, songs_dir):
+        song = make_song(songs_dir)
+        separator._pending.append(song)
+        assert separator.seconds_until_vocals_off(song, 0, 200) == math.inf
+
+    def test_never_for_a_song_no_longer_being_separated(self, separator, songs_dir):
+        assert separator.seconds_until_vocals_off(make_song(songs_dir), 0, 200) is None
 
 
 class TestWaitForHeadStart:

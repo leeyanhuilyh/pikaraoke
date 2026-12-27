@@ -271,6 +271,14 @@ class RenditionManager:
         """Whether the current song has a vocals-removed track yet, even a partial one."""
         return self._no_vocals_source() is not None
 
+    def vocals_off_wait(self, position: float) -> float | None:
+        """Seconds until the vocals-removed track can be switched to (see
+        VocalSeparator.seconds_until_vocals_off), or None if it can't for this song."""
+        if self._vocal_separator is None or self._source_path is None:
+            return None
+        duration = self._fr.duration if self._fr is not None else None
+        return self._vocal_separator.seconds_until_vocals_off(self._source_path, position, duration)
+
     def _no_vocals_source(self) -> tuple[str, bool] | None:
         """The current song's vocals-removed audio, as (path, still being written).
 
@@ -302,36 +310,6 @@ class RenditionManager:
                 # lookup and here: look again, and the cached track turns up.
                 continue
         return None, None
-
-    def _follow(self, partial: BinaryIO, path: str, proc: subprocess.Popen) -> None:
-        """Feed a rendition the partial track as separation writes it, to the end.
-
-        ffmpeg would take reaching the end of a file still being written for the
-        end of the song, so it reads a pipe kept topped up from the file instead.
-        """
-        try:
-            with partial:
-                while not self._stop_event.is_set():
-                    data = partial.read(1 << 16)
-                    if data:
-                        proc.stdin.write(data)
-                        continue
-                    if self._vocal_separator.partial_track(self._source_path) == path:
-                        time.sleep(0.1)
-                        continue
-                    # Separation has finished, so whatever was written after the
-                    # last read is all there is: hand it over and stop.
-                    while data := partial.read(1 << 16):
-                        proc.stdin.write(data)
-                    break
-        except (OSError, ValueError) as e:
-            # The rendition was killed under us, e.g. the song ended.
-            logging.debug(f"Stopped following the vocals-removed track: {e}")
-        finally:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
 
     def ensure_switchable(
         self,
@@ -781,12 +759,25 @@ class RenditionManager:
         separating, and while it follows a track still being written, since
         separation decides its speed and holding the slot would only stall
         the other renditions behind it.
+
+        While that track is still being written, only the key being sung gets
+        its vocals-removed rendition ahead of being asked for. Every rendition
+        following separation is one more ffmpeg competing with it for the CPU,
+        which on a slow laptop is what decides whether the track stays ahead of
+        the song. Any other key still renders on demand, and the rest of the
+        window is paced from the finished track once separation is done.
         """
         with self._lock:
             if rendition in self._following:
                 return False
-            started = rendition in self._audio_processes
-        return rendition.vocals_on or started or self.no_vocals_available()
+            if rendition.vocals_on or rendition in self._audio_processes:
+                return True
+            active = self._active
+        source = self._no_vocals_source()
+        if source is None:
+            return False
+        _path, growing = source
+        return not growing or (active is not None and active.semitones == rendition.semitones)
 
     def _neediest(self, fr: "FileResolver", threshold: float) -> Rendition | None:
         """The first unfinished rendition short of `threshold` seconds of

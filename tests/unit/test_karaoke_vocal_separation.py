@@ -1,6 +1,9 @@
 """Tests for how Karaoke drives vocal separation around queueing and playback."""
 
-from unittest.mock import MagicMock
+import math
+import threading
+from functools import partial
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -78,13 +81,28 @@ class TestPrepareVocals:
         assert karaoke.separating_title is None
 
 
+def _bind(k, *names):
+    """Run these Karaoke methods for real on the stand-in, so they can call each other."""
+    for name in names:
+        setattr(k, name, partial(getattr(Karaoke, name), k))
+
+
 class TestSetVocals:
     @pytest.fixture
     def karaoke(self):
         k = MagicMock()
+        k._vocals_off_request = None
         k.playback_controller.now_playing_transpose = 2
         k.playback_controller.can_switch_vocals.return_value = True
         k.playback_controller.prepare_switch.return_value = True
+        k.playback_controller.vocals_off_wait.return_value = 0.0
+        _bind(
+            k,
+            "_switch_vocals",
+            "_refuse_vocals_switch",
+            "_refuse_vocals_off_too_slow",
+            "_cancel_vocals_off_request",
+        )
         return k
 
     def test_switches_vocals_off_at_the_current_pitch(self, karaoke):
@@ -119,3 +137,90 @@ class TestSetVocals:
 
         assert karaoke.playback_controller.now_playing_vocals is True
         karaoke.events.emit.assert_not_called()
+
+    def test_refuses_when_separation_would_fall_behind_the_song(self, karaoke):
+        """On a slow laptop the song would catch up with its vocals-off track and freeze."""
+        karaoke.playback_controller.vocals_off_wait.return_value = None
+        karaoke.playback_controller.now_playing_vocals = True
+
+        assert Karaoke.set_vocals(karaoke, False) is False
+
+        karaoke.playback_controller.prepare_switch.assert_not_called()
+        assert karaoke.playback_controller.now_playing_vocals is True
+        assert karaoke.log_and_send.call_args.args[1] == "danger"
+
+    @pytest.mark.parametrize("wait", [12.0, math.inf])
+    def test_waits_while_separation_gets_far_enough_ahead(self, karaoke, wait):
+        karaoke.playback_controller.vocals_off_wait.return_value = wait
+
+        assert Karaoke.set_vocals(karaoke, False) is False
+
+        karaoke._switch_vocals_off_when_ready.assert_called_once_with(wait)
+        karaoke.playback_controller.prepare_switch.assert_not_called()
+
+    def test_turning_vocals_on_needs_no_wait(self, karaoke):
+        karaoke.playback_controller.vocals_off_wait.return_value = None
+
+        assert Karaoke.set_vocals(karaoke, True) is True
+
+        karaoke.playback_controller.prepare_switch.assert_called_once_with(2, True)
+
+    def test_a_new_press_cancels_a_waiting_vocals_off(self, karaoke):
+        waiting = threading.Event()
+        karaoke._vocals_off_request = waiting
+
+        Karaoke.set_vocals(karaoke, True)
+
+        assert waiting.is_set()
+        assert karaoke._vocals_off_request is None
+
+
+class TestAwaitVocalsOff:
+    """The wait behind a vocals-off press made before separation was far enough ahead."""
+
+    @pytest.fixture
+    def karaoke(self):
+        k = MagicMock()
+        k.playback_controller.now_playing_url = "/stream/1.m3u8"
+        _bind(k, "_refuse_vocals_off_too_slow")
+        return k
+
+    @staticmethod
+    def _run(karaoke, cancel=None):
+        cancel = cancel or threading.Event()
+        karaoke._vocals_off_request = cancel
+        with patch("pikaraoke.karaoke.VOCALS_OFF_POLL_SECONDS", 0):
+            Karaoke._await_vocals_off(karaoke, cancel, "/stream/1.m3u8")
+
+    def test_switches_once_separation_is_far_enough_ahead(self, karaoke):
+        karaoke.playback_controller.vocals_off_wait.side_effect = [math.inf, 4.0, 0.0]
+
+        self._run(karaoke)
+
+        karaoke._switch_vocals.assert_called_once_with(False)
+        assert karaoke._vocals_off_request is None
+
+    def test_gives_up_when_separation_turns_out_too_slow(self, karaoke):
+        karaoke.playback_controller.vocals_off_wait.side_effect = [math.inf, None]
+
+        self._run(karaoke)
+
+        karaoke._switch_vocals.assert_not_called()
+        assert karaoke.log_and_send.call_args.args[1] == "danger"
+
+    def test_drops_the_request_when_the_song_changes(self, karaoke):
+        karaoke.playback_controller.vocals_off_wait.return_value = 0.0
+        karaoke.playback_controller.now_playing_url = "/stream/2.m3u8"
+
+        self._run(karaoke)
+
+        karaoke._switch_vocals.assert_not_called()
+
+    def test_stops_when_cancelled(self, karaoke):
+        cancel = threading.Event()
+        cancel.set()
+
+        self._run(karaoke, cancel)
+
+        karaoke.playback_controller.vocals_off_wait.assert_not_called()
+        karaoke._switch_vocals.assert_not_called()
