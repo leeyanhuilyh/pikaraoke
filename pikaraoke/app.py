@@ -4,9 +4,16 @@ import subprocess as _stdlib_subprocess  # Before monkey patching
 
 _stdlib_subprocess_run = _stdlib_subprocess.run
 
-from gevent import monkey, spawn
+from gevent import get_hub, monkey, spawn
 
 monkey.patch_all()
+
+# Windows has no non-blocking pipes, so gevent hands every blocking pipe read or
+# write to its thread pool, 10 threads by default. Each vocals-removed rendition
+# that follows a separation in progress keeps one busy feeding its ffmpeg, and a
+# pitch window has 13 of them: past 10, renditions and every other subprocess
+# (yt-dlp included) queue for a thread, which stalls the song and the server.
+get_hub().threadpool.maxsize = 64
 
 import datetime
 import logging
