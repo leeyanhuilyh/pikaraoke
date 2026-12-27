@@ -11,7 +11,9 @@ covers less than the time played (which a player shows as a frozen song), or
 when not every switch could be made. Needs python-socketio[client].
 """
 
+import glob
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -25,16 +27,24 @@ SWITCHES = ["transpose/1", "transpose/2", "vocals/off", "transpose/-1", "transpo
 SWITCHES += ["vocals/on", "transpose/0", "vocals/off", "transpose/-2", "vocals/on"]
 
 base, seconds = sys.argv[1], float(sys.argv[2])
+# The songs folder, to report how far vocal separation has got
+songs = sys.argv[3] if len(sys.argv) > 3 else None
+PCM_BYTES_PER_SECOND = 44100 * 2 * 2
 
 
 def get(path: str) -> bytes:
-    with urllib.request.urlopen(base + path, timeout=15) as response:
+    with urllib.request.urlopen(base + path, timeout=30) as response:
         return response.read()
+
+
+def separated_seconds() -> float | None:
+    partials = glob.glob(os.path.join(songs, ".stems", "*.partial.pcm")) if songs else []
+    return max((os.path.getsize(p) / PCM_BYTES_PER_SECOND for p in partials), default=None)
 
 
 def post(path: str) -> None:
     request = urllib.request.Request(base + path, method="POST")
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with urllib.request.urlopen(request, timeout=30) as response:
         response.read()
 
 
@@ -76,6 +86,7 @@ print(f"{len(audio)} audio renditions declared", flush=True)
 fetched: set[str] = set()
 start = time.time()
 next_switch = start + 10
+next_report = start
 switches = list(SWITCHES)
 switchable_at = None
 path = url
@@ -83,6 +94,11 @@ try:
     while time.time() - start < seconds:
         np = now_playing()
         played = time.time() - start
+        if time.time() >= next_report:
+            separated = separated_seconds()
+            done = "none" if separated is None else f"{separated:.0f}s"
+            print(f"{played:5.1f}s played, {done} separated", flush=True)
+            next_report = time.time() + 10
         if switchable_at is None and np["vocals_switchable"]:
             switchable_at = played
             print(f"{played:5.1f}s vocals switchable", flush=True)
@@ -90,6 +106,7 @@ try:
             switch = switches[0]
             if switch != "vocals/off" or np["vocals_switchable"]:
                 path = "/" + switch
+                asked = time.time()
                 post(path)
                 np = now_playing()
                 kind, value = switch.split("/")
@@ -99,7 +116,10 @@ try:
                     made = np["now_playing_vocals"] == (value == "on")
                 if made:
                     switches.pop(0)
-                print(f"{played:5.1f}s {'switched' if made else 'refused'} {switch}", flush=True)
+                outcome = "switched" if made else "refused"
+                print(
+                    f"{played:5.1f}s {outcome} {switch} in {time.time() - asked:.1f}s", flush=True
+                )
             next_switch = time.time() + SWITCH_EVERY_SECONDS
         vocals = "off" if np["now_playing_vocals"] is False else "on"
         track = f"{np['now_playing_transpose']}:{vocals}"
