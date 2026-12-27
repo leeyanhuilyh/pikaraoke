@@ -138,25 +138,19 @@ class TestSetVocals:
         assert karaoke.playback_controller.now_playing_vocals is True
         karaoke.events.emit.assert_not_called()
 
-    def test_refuses_when_separation_would_fall_behind_the_song(self, karaoke):
-        """On a slow laptop the song would catch up with its vocals-off track and freeze."""
-        karaoke.playback_controller.vocals_off_wait.return_value = None
+    @pytest.mark.parametrize(
+        "wait, waits_for", [(12.0, 12.0), (math.inf, math.inf), (None, math.inf)]
+    )
+    def test_waits_while_separation_gets_far_enough_ahead(self, karaoke, wait, waits_for):
+        """Even one that looks too slow right now: its speed is still settling."""
+        karaoke.playback_controller.vocals_off_wait.return_value = wait
         karaoke.playback_controller.now_playing_vocals = True
 
         assert Karaoke.set_vocals(karaoke, False) is False
 
+        karaoke._switch_vocals_off_when_ready.assert_called_once_with(waits_for)
         karaoke.playback_controller.prepare_switch.assert_not_called()
         assert karaoke.playback_controller.now_playing_vocals is True
-        assert karaoke.log_and_send.call_args.args[1] == "danger"
-
-    @pytest.mark.parametrize("wait", [12.0, math.inf])
-    def test_waits_while_separation_gets_far_enough_ahead(self, karaoke, wait):
-        karaoke.playback_controller.vocals_off_wait.return_value = wait
-
-        assert Karaoke.set_vocals(karaoke, False) is False
-
-        karaoke._switch_vocals_off_when_ready.assert_called_once_with(wait)
-        karaoke.playback_controller.prepare_switch.assert_not_called()
 
     def test_turning_vocals_on_needs_no_wait(self, karaoke):
         karaoke.playback_controller.vocals_off_wait.return_value = None
@@ -200,13 +194,25 @@ class TestAwaitVocalsOff:
         karaoke._switch_vocals.assert_called_once_with(False)
         assert karaoke._vocals_off_request is None
 
-    def test_gives_up_when_separation_turns_out_too_slow(self, karaoke):
-        karaoke.playback_controller.vocals_off_wait.side_effect = [math.inf, None]
+    def test_gives_up_once_separation_stays_too_slow(self, karaoke):
+        karaoke.playback_controller.vocals_off_wait.return_value = None
+        clock = iter(range(0, 1000, 5))
 
-        self._run(karaoke)
+        with patch("pikaraoke.karaoke.time.monotonic", side_effect=lambda: next(clock)):
+            self._run(karaoke)
 
         karaoke._switch_vocals.assert_not_called()
         assert karaoke.log_and_send.call_args.args[1] == "danger"
+        assert karaoke._vocals_off_request is None
+
+    def test_a_moment_of_looking_too_slow_does_not_give_up(self, karaoke):
+        karaoke.playback_controller.vocals_off_wait.side_effect = [None, None, 8.0, None, 0.0]
+        clock = iter(range(0, 1000, 15))
+
+        with patch("pikaraoke.karaoke.time.monotonic", side_effect=lambda: next(clock)):
+            self._run(karaoke)
+
+        karaoke._switch_vocals.assert_called_once_with(False)
 
     def test_drops_the_request_when_the_song_changes(self, karaoke):
         karaoke.playback_controller.vocals_off_wait.return_value = 0.0

@@ -46,6 +46,11 @@ from pikaraoke.version import __version__ as VERSION
 # keeps waiting before giving up.
 VOCALS_OFF_POLL_SECONDS = 1
 VOCALS_OFF_WAIT_TIMEOUT_SECONDS = 300
+# Separation has to look too slow for this long before vocals off gives up, so
+# one slow model chunk doesn't decide it.
+VOCALS_OFF_SLOW_SECONDS = 20
+# Longer estimates than this swing too much to be worth showing.
+VOCALS_OFF_ESTIMATE_MAX_SECONDS = 60
 
 
 class SongInUseError(Exception):
@@ -635,10 +640,10 @@ class Karaoke:
             return self._refuse_vocals_switch()
         if not vocals_on:
             wait = pc.vocals_off_wait()
-            if wait is None:
-                return self._refuse_vocals_off_too_slow()
-            if wait > 0:
-                self._switch_vocals_off_when_ready(wait)
+            if wait != 0:
+                # Even a separation that looks too slow gets a chance: its speed
+                # is measured over a few model chunks, and one slow one can tip it.
+                self._switch_vocals_off_when_ready(math.inf if wait is None else wait)
                 return False
         return self._switch_vocals(vocals_on)
 
@@ -664,7 +669,7 @@ class Karaoke:
         self.log_and_send(_("Vocals can't be switched for this song yet"), "danger")
         return False
 
-    def _refuse_vocals_off_too_slow(self) -> bool:
+    def _refuse_vocals_off_too_slow(self) -> None:
         self.log_and_send(
             # MSG: Message shown when this computer separates the song's vocals slower than the song plays, so turning them off would freeze it. Next time the song is played its vocals are ready.
             _(
@@ -672,7 +677,6 @@ class Karaoke:
             ),
             "danger",
         )
-        return False
 
     def _cancel_vocals_off_request(self) -> None:
         if self._vocals_off_request is not None:
@@ -681,7 +685,7 @@ class Karaoke:
 
     def _switch_vocals_off_when_ready(self, wait: float) -> None:
         """Tell the singer how long vocals off will take, then switch once it's safe."""
-        if math.isinf(wait):
+        if wait > VOCALS_OFF_ESTIMATE_MAX_SECONDS:
             # MSG: Message shown when vocals off was pressed while the song's vocals are still being separated, and how long that will take isn't known yet
             self.log_and_send(_("Vocals will turn off once separation is far enough ahead"))
         else:
@@ -699,17 +703,26 @@ class Karaoke:
         """Switch vocals off as soon as separation can keep ahead, unless the
         singer changed their mind or the song changed meanwhile."""
         deadline = time.monotonic() + VOCALS_OFF_WAIT_TIMEOUT_SECONDS
+        too_slow_since = None
         while not cancel.wait(VOCALS_OFF_POLL_SECONDS):
             pc = self.playback_controller
             if pc.now_playing_url != stream_url:
                 return
             wait = pc.vocals_off_wait()
+            now = time.monotonic()
+            if wait is not None:
+                too_slow_since = None
+            elif too_slow_since is None:
+                too_slow_since = now
             if wait == 0:
                 if self._vocals_off_request is cancel:
                     self._vocals_off_request = None
                 self._switch_vocals(False)
                 return
-            if wait is None or time.monotonic() >= deadline:
+            too_slow = (
+                too_slow_since is not None and now - too_slow_since >= VOCALS_OFF_SLOW_SECONDS
+            )
+            if too_slow or now >= deadline:
                 if self._vocals_off_request is cancel:
                     self._vocals_off_request = None
                 self._refuse_vocals_off_too_slow()
