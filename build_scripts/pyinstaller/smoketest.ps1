@@ -68,7 +68,8 @@ function Test-Playback([string]$label, [string]$exe, [string[]]$appArgs) {
         python (Join-Path $PSScriptRoot "play_check.py") "http://127.0.0.1:$port" 90 $songs | Write-Host
         $played = $LASTEXITCODE -eq 0
         # Read before the teardown below, which fails the separation it interrupts
-        $problems = Select-String -Path $log -Pattern "PermissionError|Permission denied|Traceback|failed" -Quiet
+        $problems = Select-String -Path $log -Pattern "PermissionError|Permission denied|Traceback|failed" -Context 2, 6
+        $problems | Write-Host
     } finally {
         Write-Host "PiKaraoke still running: $(-not $proc.HasExited)"
         taskkill.exe /T /F /PID $proc.Id | Out-Null  # with its ffmpeg and separator
