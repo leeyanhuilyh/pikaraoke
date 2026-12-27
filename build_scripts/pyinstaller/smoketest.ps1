@@ -67,6 +67,8 @@ function Test-Playback([string]$label, [string]$exe, [string[]]$appArgs) {
         curl.exe -s -o NUL -X POST "http://127.0.0.1:$port/queue/addrandom/1"
         python (Join-Path $PSScriptRoot "play_check.py") "http://127.0.0.1:$port" 90 $songs | Write-Host
         $played = $LASTEXITCODE -eq 0
+        # Read before the teardown below, which fails the separation it interrupts
+        $problems = Select-String -Path $log -Pattern "PermissionError|Permission denied|Traceback|failed" -Quiet
     } finally {
         Write-Host "PiKaraoke still running: $(-not $proc.HasExited)"
         taskkill.exe /T /F /PID $proc.Id | Out-Null  # with its ffmpeg and separator
@@ -74,7 +76,6 @@ function Test-Playback([string]$label, [string]$exe, [string[]]$appArgs) {
         Get-Content $log | Select-String -Pattern "^\[20" | Select-String -NotMatch "Rendering .*\(background\)|finished rendering" |
             Select-Object -Last 60 | Write-Host
     }
-    $problems = Select-String -Path $log -Pattern "PermissionError|Permission denied|Traceback|failed" -Quiet
     return $played -and -not $problems
 }
 
