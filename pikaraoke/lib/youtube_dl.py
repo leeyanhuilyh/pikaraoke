@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
-from pikaraoke.lib.get_platform import get_installed_js_runtime
+from pikaraoke.lib.get_platform import get_installed_js_runtime, is_frozen
 
 yt_dlp_cmd = [sys.executable, "-m", "yt_dlp"]
 
@@ -92,6 +92,12 @@ def upgrade_youtubedl() -> str:
     Returns:
         The new version string after upgrade.
     """
+    if is_frozen():
+        # yt-dlp's self-update would replace pikaraoke.exe, which it takes for its
+        # own executable. A newer yt-dlp comes with a newer build instead.
+        logging.info("Skipping yt-dlp upgrade: it is bundled with this build")
+        return get_youtubedl_version()
+
     try:
         output = (
             subprocess.check_output(yt_dlp_cmd + ["-U"], stderr=subprocess.STDOUT)

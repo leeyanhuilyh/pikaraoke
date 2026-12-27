@@ -66,6 +66,12 @@ After installation, you can launch pikaraoke from the command line with `pikarao
 
 Uninstalling removes the pikaraoke package and its shortcuts. Your songs, settings, ffmpeg, deno and uv are left in place.
 
+### Windows (standalone folder, nothing to install)
+
+`PiKaraoke-<version>-windows-x64.zip` carries its own Python, ffmpeg and deno, so it runs on a Windows laptop with nothing installed. Unzip it anywhere and double-click `PiKaraoke\pikaraoke.exe`; closing its console window stops PiKaraoke. Windows SmartScreen warns about the unsigned exe: click **More info**, then **Run anyway**. The vocal separation model (about 30 MB) downloads the first time it is used.
+
+The zip is built by the "Windows Standalone Build" GitHub Actions workflow (run it from the Actions tab), which bundles the newest yt-dlp each time. To build it locally, run `build_scripts\pyinstaller\build.ps1` with [uv](https://github.com/astral-sh/uv) and Python 3.12 installed.
+
 ## Manual installation (advanced users)
 
 ### Prerequisites

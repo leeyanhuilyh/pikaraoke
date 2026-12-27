@@ -14,6 +14,7 @@ from pikaraoke.lib.get_platform import (
     get_platform,
     has_js_runtime,
     is_android,
+    is_frozen,
     is_raspberry_pi,
     is_windows,
 )
@@ -84,6 +85,19 @@ class TestIsWindows:
         """Test detection when running on Linux."""
         with patch("sys.platform", "linux"):
             assert is_windows() is False
+
+
+class TestIsFrozen:
+    """Tests for the is_frozen function."""
+
+    def test_standalone_build(self):
+        """PyInstaller marks its builds with sys.frozen."""
+        with patch("sys.frozen", True, create=True):
+            assert is_frozen() is True
+
+    def test_run_by_python(self):
+        """A normal Python run has no sys.frozen."""
+        assert is_frozen() is False
 
 
 class TestGetInstalledJsRuntime:

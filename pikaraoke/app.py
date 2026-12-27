@@ -4,9 +4,16 @@ import subprocess as _stdlib_subprocess  # Before monkey patching
 
 _stdlib_subprocess_run = _stdlib_subprocess.run
 
-from gevent import monkey, spawn
+from gevent import get_hub, monkey, spawn
 
 monkey.patch_all()
+
+# Windows has no non-blocking pipes, so gevent hands every blocking pipe read or
+# write to its thread pool, 10 threads by default. Each vocals-removed rendition
+# that follows a separation in progress keeps one busy feeding its ffmpeg, and a
+# pitch window has 13 of them: past 10, renditions and every other subprocess
+# (yt-dlp included) queue for a thread, which stalls the song and the server.
+get_hub().threadpool.maxsize = 64
 
 import datetime
 import logging
@@ -29,7 +36,12 @@ from pikaraoke.lib.browser import Browser
 from pikaraoke.lib.current_app import get_karaoke_instance, is_admin
 from pikaraoke.lib.ffmpeg import is_ffmpeg_installed
 from pikaraoke.lib.file_resolver import delete_tmp_dir
-from pikaraoke.lib.get_platform import get_platform, has_js_runtime, is_windows
+from pikaraoke.lib.get_platform import (
+    get_platform,
+    has_js_runtime,
+    is_frozen,
+    is_windows,
+)
 from pikaraoke.lib.song_manager import SongManager
 from pikaraoke.lib.url_prefix import BasePathMiddleware
 from pikaraoke.lib.youtube_dl import upgrade_youtubedl
@@ -190,6 +202,8 @@ def compile_translations() -> None:
     Uses _stdlib_subprocess_run (saved before monkey patching) because this runs
     before the gevent event loop is active — the patched version deadlocks here.
     """
+    if is_frozen():
+        return  # The standalone build ships its catalogs compiled
     translations_dir = Path(__file__).parent / "translations"
     if not translations_dir.exists():
         return

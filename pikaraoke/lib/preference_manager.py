@@ -10,7 +10,7 @@ from typing import Any
 
 from flask_babel import _
 
-from pikaraoke.lib.get_platform import get_data_directory
+from pikaraoke.lib.get_platform import get_data_directory, is_frozen
 
 
 class PreferenceManager:
@@ -52,8 +52,9 @@ class PreferenceManager:
         "pitch_window_semitones": 6,
         # Vocal separation for downloaded songs: "off", "background" (queue the
         # song immediately, separate while it waits) or "before_play" (wait for
-        # a head start, so vocals can be off from the start).
-        "vocal_separation": "off",
+        # a head start, so vocals can be off from the start). On in the standalone
+        # build, which always has what separation needs and runs on laptops.
+        "vocal_separation": "background" if is_frozen() else "off",
         "browse_results_per_page": 100,
         "low_score_phrases": "",
         "mid_score_phrases": "",

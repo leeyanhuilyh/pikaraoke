@@ -12,10 +12,12 @@ time, so a reader can follow it while it is still being written.
 import argparse
 import hashlib
 import os
+import ssl
 import subprocess
 import sys
 import urllib.request
 
+import certifi
 import numpy as np
 import onnxruntime as ort
 
@@ -49,7 +51,15 @@ def ensure_model(model_dir: str) -> str:
     os.makedirs(model_dir, exist_ok=True)
     partial = path + ".part"
     print(f"Downloading {MODEL_NAME} model", file=sys.stderr)
-    with urllib.request.urlopen(MODEL_URL, timeout=60) as response, open(partial, "wb") as f:
+    # certifi's roots on top of the system's: Windows only adds a root to its
+    # store when something asks for it, which Python never does, so a fresh laptop
+    # fails GitHub's certificate with "unable to get issuer certificate".
+    context = ssl.create_default_context()
+    context.load_verify_locations(certifi.where())
+    with (
+        urllib.request.urlopen(MODEL_URL, timeout=60, context=context) as response,
+        open(partial, "wb") as f,
+    ):
         digest = hashlib.sha256()
         while block := response.read(1 << 20):
             digest.update(block)
