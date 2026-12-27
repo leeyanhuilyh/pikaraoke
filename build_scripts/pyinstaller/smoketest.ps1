@@ -40,7 +40,8 @@ $results | Format-Table -AutoSize | Out-String | Write-Host
 if ($results.Values -contains $false) { throw "The standalone build could not run yt-dlp" }
 
 # Playback: a generated four-minute .webm song (which, unlike .mp4, is transcoded),
-# with vocal separation on, fetched for 90 s the way the browser player does
+# fetched for 90 s the way the browser player does, with vocal separation on by
+# default, which downloads its model
 Write-Host "--- playback ---" -ForegroundColor Cyan
 $songs = Join-Path $env:TEMP "pikaraoke-smoke-songs"
 New-Item -ItemType Directory -Force -Path $songs | Out-Null
@@ -48,9 +49,9 @@ $ffmpeg = Join-Path (Split-Path $App) "_internal\bin\ffmpeg.exe"
 & $ffmpeg -v error -y -f lavfi -i "testsrc=size=1280x720:rate=30" -f lavfi -i "sine=frequency=330" `
     -t 240 -c:v libvpx -deadline realtime -cpu-used 8 -b:v 1M -c:a libopus -shortest `
     (Join-Path $songs "Smoke Test---abcdefghijk.webm")
-$config = Join-Path $songs "smoke-config.ini"
-Set-Content -Path $config -Value "[USERPREFERENCES]`nvocal_separation = background"
-$proc = Start-Process $App -ArgumentList "--headless", "-p", $port, "-d", $songs, "--config-file-path", $config -PassThru `
+$model = Join-Path $env:APPDATA "pikaraoke\models\UVR_MDXNET_9482.onnx"
+Remove-Item $model -ErrorAction SilentlyContinue
+$proc = Start-Process $App -ArgumentList "--headless", "-p", $port, "-d", $songs -PassThru `
     -RedirectStandardOutput play-out.log -RedirectStandardError play-err.log
 try {
     for ($i = 0; $i -lt 60 -and -not (Select-String -Path play-err.log -Pattern "Connect the player host" -Quiet); $i++) {
@@ -68,3 +69,8 @@ try {
 }
 $problems = Select-String -Path play-err.log -Pattern "PermissionError|Permission denied|Traceback" -Quiet
 if (-not $played -or $problems) { throw "The standalone build could not play a song through" }
+if (-not (Select-String -Path play-err.log -Pattern "Separating vocals" -Quiet)) {
+    throw "Vocal separation did not start by default"
+}
+if (-not (Test-Path $model)) { throw "The vocal separation model did not download" }
+Write-Host "Vocal separation model downloaded: $((Get-Item $model).Length) bytes"
