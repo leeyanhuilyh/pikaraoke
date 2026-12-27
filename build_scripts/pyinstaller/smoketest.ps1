@@ -58,7 +58,7 @@ function Test-Playback([string]$label, [string]$exe, [string[]]$appArgs) {
     # A separation cached by an earlier run would make vocals switchable at once
     Remove-Item -Recurse -Force (Join-Path $songs ".stems") -ErrorAction SilentlyContinue
     $log = "play-$($label -replace '\W', '-').log"
-    $proc = Start-Process $exe -ArgumentList ($appArgs + @("--headless", "-p", $port, "-d", $songs, "--log-level", "10")) `
+    $proc = Start-Process $exe -ArgumentList ($appArgs + @("--headless", "-p", $port, "-d", $songs)) `
         -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError $log
     try {
         for ($i = 0; $i -lt 90 -and -not (Select-String -Path $log -Pattern "Connect the player host" -Quiet); $i++) {
@@ -71,8 +71,8 @@ function Test-Playback([string]$label, [string]$exe, [string[]]$appArgs) {
         Write-Host "PiKaraoke still running: $(-not $proc.HasExited)"
         taskkill.exe /T /F /PID $proc.Id | Out-Null  # with its ffmpeg and separator
         Start-Sleep -Seconds 2
-        Get-Content $log | Select-String -Pattern "follow|exited|2:off|p2nv|Separat|separat|nv_|Errno|Error|error" |
-            Select-String -NotMatch "threadpool|thread_result" | Select-Object -First 80 | Write-Host
+        Get-Content $log | Select-String -Pattern "^\[20" | Select-String -NotMatch "Rendering .*\(background\)|finished rendering" |
+            Select-Object -Last 60 | Write-Host
     }
     $problems = Select-String -Path $log -Pattern "PermissionError|Permission denied|Traceback|failed" -Quiet
     return $played -and -not $problems
