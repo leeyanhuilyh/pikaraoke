@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+import sys
 import time
 
 import flask_babel
@@ -18,9 +19,8 @@ from pikaraoke.lib.file_resolver import FileResolver, get_tmp_dir
 stream_bp = Blueprint("stream", __name__)
 
 # ffmpeg updates a playlist by renaming a fresh copy over it, and on Windows the
-# file can't be opened while that is under way. Pacing can suspend a render in
-# the middle of it, which keeps the file locked until the render resumes, so
-# the last copy read is served meanwhile: it still covers everything rendered.
+# file can't be opened while that is under way. Reads retry briefly, then serve
+# the last copy read, which still covers everything rendered.
 PLAYLIST_READ_ATTEMPTS = 5
 # With no copy to fall back on, an error is all the player would get, so wait
 # longer: a render's first playlists are locked often while it starts up.
@@ -30,13 +30,28 @@ PLAYLISTS_KEPT = 64  # a song has at most 27 playlists: video and 26 audio rendi
 _last_playlists: dict[str, str] = {}
 
 
+def _open_playlist(file_path: str):
+    """Open a playlist for reading without standing in the way of ffmpeg renaming
+    a new copy over it, which Windows refuses while a reader lacks FILE_SHARE_DELETE."""
+    if sys.platform != "win32":
+        return open(file_path, "r")
+    import _winapi  # pylint: disable=import-outside-toplevel,import-error
+    import msvcrt  # pylint: disable=import-outside-toplevel,import-error
+
+    share_read_write_delete = 0x7
+    handle = _winapi.CreateFile(
+        file_path, _winapi.GENERIC_READ, share_read_write_delete, 0, _winapi.OPEN_EXISTING, 0, 0
+    )
+    return open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "r")
+
+
 def read_playlist(file_path: str) -> str:
     """Read an HLS playlist that ffmpeg may be replacing at this very moment."""
     kept = file_path in _last_playlists
     attempts = PLAYLIST_READ_ATTEMPTS if kept else PLAYLIST_FIRST_READ_ATTEMPTS
     for attempt in range(attempts):
         try:
-            with open(file_path, "r") as f:
+            with _open_playlist(file_path) as f:
                 content = f.read()
             break
         except PermissionError:
