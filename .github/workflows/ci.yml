@@ -67,15 +67,13 @@ jobs:
     name: Smoke Test
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS left out: its runners have stopped picking the job up, so it held
+        # every PR for a 15-minute timeout without running.
+        os: [ubuntu-latest, windows-latest]
       fail-fast: false
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
-
-    - name: Preload ffmpeg (MacOS)
-      if: runner.os == 'macOS'
-      run: brew install ffmpeg # override ffmpeg-full install for mac because it adds minutes to the test job
 
     - name: Install, launch and verify Pikaraoke (Unix)
       if: runner.os != 'Windows'
