@@ -6,7 +6,7 @@ import pytest
 
 from pikaraoke.routes import stream
 from pikaraoke.routes.stream import (
-    PLAYLIST_READ_ATTEMPTS,
+    PLAYLIST_FIRST_READ_ATTEMPTS,
     PLAYLISTS_KEPT,
     read_playlist,
 )
@@ -75,4 +75,4 @@ class TestReadPlaylist:
             pytest.raises(PermissionError),
         ):
             read_playlist(str(tmp_path / "song.m3u8"))
-        assert op.call_count == PLAYLIST_READ_ATTEMPTS
+        assert op.call_count == PLAYLIST_FIRST_READ_ATTEMPTS

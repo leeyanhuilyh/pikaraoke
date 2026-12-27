@@ -22,6 +22,9 @@ stream_bp = Blueprint("stream", __name__)
 # the middle of it, which keeps the file locked until the render resumes, so
 # the last copy read is served meanwhile: it still covers everything rendered.
 PLAYLIST_READ_ATTEMPTS = 5
+# With no copy to fall back on, an error is all the player would get, so wait
+# longer: a render's first playlists are locked often while it starts up.
+PLAYLIST_FIRST_READ_ATTEMPTS = 40
 PLAYLIST_READ_RETRY_SECONDS = 0.05
 PLAYLISTS_KEPT = 64  # a song has at most 27 playlists: video and 26 audio renditions
 _last_playlists: dict[str, str] = {}
@@ -29,14 +32,16 @@ _last_playlists: dict[str, str] = {}
 
 def read_playlist(file_path: str) -> str:
     """Read an HLS playlist that ffmpeg may be replacing at this very moment."""
-    for attempt in range(PLAYLIST_READ_ATTEMPTS):
+    kept = file_path in _last_playlists
+    attempts = PLAYLIST_READ_ATTEMPTS if kept else PLAYLIST_FIRST_READ_ATTEMPTS
+    for attempt in range(attempts):
         try:
             with open(file_path, "r") as f:
                 content = f.read()
             break
         except PermissionError:
-            if attempt == PLAYLIST_READ_ATTEMPTS - 1:
-                if file_path in _last_playlists:
+            if attempt == attempts - 1:
+                if kept:
                     logging.debug(f"Serving the last copy of locked playlist {file_path}")
                     return _last_playlists[file_path]
                 raise
