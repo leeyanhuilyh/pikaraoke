@@ -95,3 +95,103 @@ class TestEnsureModel:
             with pytest.raises(RuntimeError):
                 mdx.ensure_model(str(tmp_path))
         assert list(tmp_path.iterdir()) == []
+
+
+class TestDevice:
+    @staticmethod
+    def _session(first_provider):
+        session = patch("pikaraoke.lib.mdx.ort.InferenceSession")
+        mock = session.start()
+        mock.return_value.get_providers.return_value = [first_provider, "CPUExecutionProvider"]
+        return session, mock
+
+    def test_the_graphics_chip_is_asked_for_first_with_the_cpu_behind_it(self):
+        session, mock = self._session("DmlExecutionProvider")
+        try:
+            separator = mdx.MDX("model.onnx", threads=2, device=mdx.GPU)
+        finally:
+            session.stop()
+        assert mock.call_args.kwargs["providers"] == [
+            "DmlExecutionProvider",
+            "CPUExecutionProvider",
+        ]
+        assert separator.device == mdx.GPU
+
+    def test_reports_the_cpu_when_onnxruntime_fell_back_to_it(self):
+        """onnxruntime drops a provider it can't start without an error."""
+        session, _mock = self._session("CPUExecutionProvider")
+        try:
+            separator = mdx.MDX("model.onnx", threads=2, device=mdx.GPU)
+        finally:
+            session.stop()
+        assert separator.device == mdx.CPU
+
+    def test_the_cpu_alone_by_default(self):
+        session, mock = self._session("CPUExecutionProvider")
+        try:
+            mdx.MDX("model.onnx", threads=2)
+        finally:
+            session.stop()
+        assert mock.call_args.kwargs["providers"] == ["CPUExecutionProvider"]
+
+
+class TestBenchmark:
+    @staticmethod
+    def _setup(device, threads, speed, vocals):
+        return {
+            "device": device,
+            "threads": threads,
+            "load_seconds": 0.5,
+            "speed": speed,
+            "chunk_seconds": 2.0,
+            "_vocals": [vocals],
+        }
+
+    def _run(self, setups, gpu=None, gpu_on=True):
+        reference = np.ones((2, 10), np.float32)
+
+        def time_setup(_model, device, threads, _chunks):
+            if device == mdx.GPU:
+                return gpu
+            return self._setup(mdx.CPU, threads, setups[threads], reference)
+
+        with patch("pikaraoke.lib.mdx._time_setup", side_effect=time_setup):
+            with patch("pikaraoke.lib.mdx.gpu_available", return_value=gpu_on):
+                with patch("pikaraoke.lib.mdx.default_threads", return_value=4):
+                    return mdx.benchmark("model.onnx", None, seconds=12)
+
+    def test_picks_the_fastest_setup(self):
+        result = self._run({2: 1.5, 4: 2.5}, gpu_on=False)
+        assert (result["device"], result["threads"], result["speed"]) == (mdx.CPU, 4, 2.5)
+        assert [s["threads"] for s in result["setups"]] == [2, 4]
+
+    def test_picks_the_graphics_chip_when_faster_and_matching(self):
+        gpu = self._setup(mdx.GPU, 4, 6.0, np.ones((2, 10), np.float32) * 1.0001)
+        result = self._run({2: 1.5, 4: 2.5}, gpu)
+        assert result["device"] == mdx.GPU
+        assert result["setups"][-1]["agreement_db"] > mdx.GPU_AGREEMENT_DB
+
+    def test_ignores_a_graphics_chip_whose_output_differs(self):
+        gpu = self._setup(mdx.GPU, 4, 6.0, np.zeros((2, 10), np.float32))
+        result = self._run({2: 1.5, 4: 2.5}, gpu)
+        assert result["device"] == mdx.CPU
+
+    def test_a_graphics_chip_that_fell_back_to_the_cpu_is_not_listed(self):
+        gpu = self._setup(mdx.CPU, 4, 2.4, np.ones((2, 10), np.float32))
+        result = self._run({2: 1.5, 4: 2.5}, gpu)
+        assert len(result["setups"]) == 2
+
+    def test_head_start_counts_loading_and_the_chunks_to_fifteen_seconds(self):
+        """The track grows a whole ~5.8 s chunk at a time, so 15 s takes three."""
+        result = self._run({2: 1.5, 4: 2.5}, gpu_on=False)
+        assert result["head_start_seconds"] == 0.5 + 3 * 2.0
+
+    def test_times_real_separation_on_a_tiny_model(self, separator):
+        """The setup timing itself, with the model's maths replaced by a no-op."""
+        chunk = np.zeros((2, separator.chunk), np.float32)
+        with patch("pikaraoke.lib.mdx.MDX", return_value=separator):
+            with patch.object(separator, "_predict", side_effect=lambda spec: spec):
+                separator.device = mdx.CPU
+                result = mdx._time_setup("model.onnx", mdx.CPU, 1, [chunk, chunk])
+        assert result["speed"] > 0
+        assert len(result["_vocals"]) == 2

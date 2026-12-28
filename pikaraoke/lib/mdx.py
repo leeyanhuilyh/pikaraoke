@@ -11,15 +11,18 @@ time, so a reader can follow it while it is still being written.
 
 import argparse
 import hashlib
+import json
 import os
 import ssl
 import subprocess
 import sys
+import time
 import urllib.request
 
 import certifi
 import numpy as np
 import onnxruntime as ort
+import psutil
 
 from pikaraoke.lib.ffmpeg import PCM_CHANNELS, PCM_SAMPLE_RATE
 
@@ -41,6 +44,31 @@ HOP = 1024
 DIM_F = 2048
 DIM_T = 256
 COMPENSATE = 1.035  # the model's output runs slightly quiet
+
+CPU = "cpu"
+# The graphics chip, through DirectML: in the onnxruntime-directml package the
+# Windows build ships, on any DirectX 12 GPU (Intel, AMD or NVIDIA).
+GPU = "gpu"
+_PROVIDERS = {CPU: "CPUExecutionProvider", GPU: "DmlExecutionProvider"}
+
+# How much audio the benchmark times each setup on: a few model chunks.
+BENCHMARK_SECONDS = 30
+# The graphics chip only counts as matching the CPU above this: its maths isn't
+# bit-identical, but anything near this is inaudible.
+GPU_AGREEMENT_DB = 40
+# What the app wants ready before a song starts, so vocals can be off from the
+# first bar (vocal_separator.VOCALS_OFF_MARGIN_SECONDS).
+HEAD_START_SECONDS = 15
+
+
+def default_threads() -> int:
+    """Every physical core: separation is by far the app's heaviest work, and it
+    runs below normal priority, so playback still comes first."""
+    return psutil.cpu_count(logical=False) or os.cpu_count() or 1
+
+
+def gpu_available() -> bool:
+    return _PROVIDERS[GPU] in ort.get_available_providers()
 
 
 def ensure_model(model_dir: str) -> str:
@@ -74,7 +102,7 @@ def ensure_model(model_dir: str) -> str:
 class MDX:
     """One loaded MDX-Net model, separating audio a chunk at a time."""
 
-    def __init__(self, model_path: str, threads: int) -> None:
+    def __init__(self, model_path: str, threads: int, device: str = CPU) -> None:
         self.chunk = HOP * (DIM_T - 1)
         # STFT edges are unreliable, so each chunk overlaps its neighbours by
         # this much on both sides and only its middle is kept.
@@ -90,7 +118,14 @@ class MDX:
         # reserved, nearly doubling peak RAM for no speed gain.
         options.enable_cpu_mem_arena = False
         options.enable_mem_pattern = False
-        self.session = ort.InferenceSession(model_path, options, providers=["CPUExecutionProvider"])
+        providers = [_PROVIDERS[CPU]]
+        if device == GPU:
+            # DirectML needs its operators run one at a time.
+            options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            providers.insert(0, _PROVIDERS[GPU])
+        self.session = ort.InferenceSession(model_path, options, providers=providers)
+        # onnxruntime quietly falls back to the CPU when the GPU can't be used.
+        self.device = GPU if self.session.get_providers()[0] == _PROVIDERS[GPU] else CPU
         self.input_name = self.session.get_inputs()[0].name
 
     def _spectrogram(self, wave: np.ndarray) -> np.ndarray:
@@ -123,6 +158,10 @@ class MDX:
     def _predict(self, spec: np.ndarray) -> np.ndarray:
         return self.session.run(None, {self.input_name: spec})[0]
 
+    def vocals(self, wave: np.ndarray) -> np.ndarray:
+        """The model's estimate of the vocals in one chunk-long (2, chunk) piece of audio."""
+        return self._wave(self._predict(self._spectrogram(wave)))
+
     def instrumental(self, mix: np.ndarray):
         """Yield the vocals-removed audio of `mix` (2, N), in order, one chunk at a time.
 
@@ -133,8 +172,7 @@ class MDX:
         padded = np.pad(mix, ((0, 0), (self.trim, tail + self.trim)))
         for start in range(0, n, self.step):
             wave = padded[:, start : start + self.chunk]
-            vocals = self._wave(self._predict(self._spectrogram(wave)))
-            vocals = vocals[:, self.trim : -self.trim][:, : n - start] * COMPENSATE
+            vocals = self.vocals(wave)[:, self.trim : -self.trim][:, : n - start] * COMPENSATE
             yield mix[:, start : start + vocals.shape[1]] - vocals
 
 
@@ -157,15 +195,115 @@ def to_pcm16(part: np.ndarray) -> bytes:
     return (np.clip(part.T, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 
 
+def _time_setup(model: str, device: str, threads: int, chunks: list[np.ndarray]) -> dict:
+    """Load the model on one setup and time it on `chunks`, after one to warm up."""
+    started = time.monotonic()
+    separator = MDX(model, threads, device)
+    load_seconds = time.monotonic() - started
+    separator.vocals(chunks[0])
+    started = time.monotonic()
+    vocals = [separator.vocals(chunk) for chunk in chunks]
+    elapsed = time.monotonic() - started
+    audio = len(chunks) * separator.step / SAMPLE_RATE
+    return {
+        "device": separator.device,
+        "threads": threads,
+        "load_seconds": round(load_seconds, 2),
+        # Audio seconds separated per second of work: above 1 keeps ahead of playback.
+        "speed": round(audio / elapsed, 2),
+        "chunk_seconds": round(elapsed / len(chunks), 2),
+        "_vocals": vocals,
+    }
+
+
+def _agreement_db(reference: list[np.ndarray], other: list[np.ndarray]) -> float:
+    ref = np.concatenate(reference, axis=1)
+    diff = ref - np.concatenate(other, axis=1)
+    return float(10 * np.log10(np.sum(ref**2) / max(np.sum(diff**2), 1e-20)))
+
+
+def benchmark(model: str, song: str | None, seconds: float = BENCHMARK_SECONDS) -> dict:
+    """Time separation on this machine with each setup it has, and pick the fastest.
+
+    Tries the CPU on half and on all of its physical cores, and the graphics
+    chip where there is one, which only counts if its output matches the
+    CPU's. Speed barely depends on the music, so without a song it times
+    noise. With one, it also times decoding the whole song, which separation
+    does before its first chunk.
+    """
+    decode_seconds = None
+    if song:
+        started = time.monotonic()
+        mix = decode(song)
+        decode_seconds = round(time.monotonic() - started, 2)
+    else:
+        mix = np.random.default_rng(0).uniform(-0.3, 0.3, (CHANNELS, SAMPLE_RATE * 60))
+        mix = mix.astype(np.float32)
+    chunk = HOP * (DIM_T - 1)
+    count = max(2, round(seconds * SAMPLE_RATE / chunk))
+    start = max(0, (mix.shape[1] - count * chunk) // 2)
+    chunks = [mix[:, start + i * chunk : start + (i + 1) * chunk] for i in range(count)]
+    chunks = [c for c in chunks if c.shape[1] == chunk] or [np.zeros((CHANNELS, chunk), np.float32)]
+
+    cores = default_threads()
+    results = [_time_setup(model, CPU, t, chunks) for t in sorted({max(1, cores // 2), cores})]
+    if gpu_available():
+        try:
+            gpu = _time_setup(model, GPU, cores, chunks)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            # Any GPU driver problem means using the CPU, not failing the benchmark.
+            print(f"Graphics chip unusable: {e}", file=sys.stderr)
+        else:
+            if gpu["device"] == GPU:
+                gpu["agreement_db"] = round(
+                    _agreement_db(results[-1]["_vocals"], gpu["_vocals"]), 1
+                )
+                results.append(gpu)
+    usable = [r for r in results if r["device"] == CPU or r["agreement_db"] >= GPU_AGREEMENT_DB]
+    best = max(usable, key=lambda r: r["speed"])
+    for r in results:
+        del r["_vocals"]
+    # Time to HEAD_START_SECONDS of vocals-removed audio: loading, decoding the
+    # song, then whole chunks, since the track grows a chunk at a time.
+    step_seconds = (chunk - N_FFT) / SAMPLE_RATE
+    chunks_needed = int(np.ceil(HEAD_START_SECONDS / step_seconds))
+    head_start = (
+        best["load_seconds"] + (decode_seconds or 0) + chunks_needed * best["chunk_seconds"]
+    )
+    return {
+        "device": best["device"],
+        "threads": best["threads"],
+        "speed": best["speed"],
+        "head_start_seconds": round(head_start, 1),
+        "decode_seconds": decode_seconds,
+        "setups": results,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Remove the vocals from a song.")
-    parser.add_argument("input", help="song file (any format ffmpeg reads)")
-    parser.add_argument("output", help="raw 16-bit stereo PCM at 44.1kHz is written here")
+    parser.add_argument("input", nargs="?", help="song file (any format ffmpeg reads)")
+    parser.add_argument("output", nargs="?", help="raw 16-bit stereo PCM at 44.1kHz goes here")
     parser.add_argument("--model-dir", required=True, help="where the model is cached")
-    parser.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    parser.add_argument("--threads", type=int, default=default_threads())
+    parser.add_argument("--device", choices=(CPU, GPU), default=CPU)
+    parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="time each setup on this machine (on INPUT, or on noise) and print JSON",
+    )
+    parser.add_argument(
+        "--seconds", type=float, default=BENCHMARK_SECONDS, help="audio per benchmark setup"
+    )
     args = parser.parse_args()
 
-    separator = MDX(ensure_model(args.model_dir), args.threads)
+    if args.benchmark:
+        print(json.dumps(benchmark(ensure_model(args.model_dir), args.input, args.seconds)))
+        return
+    if not args.input or not args.output:
+        parser.error("input and output are required unless --benchmark")
+
+    separator = MDX(ensure_model(args.model_dir), args.threads, args.device)
     mix = decode(args.input)
     with open(args.output, "wb") as out:
         for part in separator.instrumental(mix):
