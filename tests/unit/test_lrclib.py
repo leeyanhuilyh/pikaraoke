@@ -27,7 +27,7 @@ def sleep():
 
 @pytest.fixture
 def get():
-    with patch("pikaraoke.lib.lrclib.requests.get") as get:
+    with patch("requests.get") as get:
         yield get
 
 

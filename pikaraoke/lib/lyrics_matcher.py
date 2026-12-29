@@ -140,6 +140,8 @@ def _likely_queries(phrases: list[str]) -> list[str]:
     cjk = [name for name in names if _is_cjk(name)]
     return [
         " ".join(names[:2]),
+        # "鄧紫棋 一首《泡沫》驚艷全場" has more than the artist in front of the title.
+        f"{names[0].split()[0]} {names[1]}" if len(names) > 1 and _is_cjk(names[0]) else "",
         " ".join(cjk[:2]),
         " ".join(names[1:3]) if len(names) > 2 else "",
         # Alone, a name in Latin script is too common to find anything by.
@@ -188,7 +190,7 @@ class SongName:
         if title_at is None:
             return None
         confirmed = self._names_artist(artists, _by_script(result.title))
-        if not confirmed and self._names_someone_else(result.artist, title_at):
+        if not confirmed and self._names_someone_else(result, title_at):
             return None
 
         timing, difference = UNKNOWN, None
@@ -221,7 +223,7 @@ class SongName:
                 return True
         return False
 
-    def _names_someone_else(self, artist: str, title_at: int) -> bool:
+    def _names_someone_else(self, result: LyricsResult, title_at: int) -> bool:
         """True when a phrase besides the title could have been this artist, and isn't.
 
         Only phrases in the same script count, as "Jay Chou" says nothing
@@ -234,8 +236,10 @@ class SongName:
             cleaned
             for i, (raw, cleaned) in enumerate(self._phrases)
             if i != title_at and not _KARAOKE_RE.search(raw)
+            # Part of the title after all, like "(10 Minute Version)"
+            and _squash(cleaned) not in _squash(result.title)
         ]
-        if _is_cjk(artist):
+        if _is_cjk(result.artist):
             return any(_is_cjk(c) for c in others)
         return any(_CJK_RUN_RE.sub("", c).strip() for c in others)
 
@@ -255,6 +259,7 @@ def _title_forms(title: str) -> set[str]:
     one: the English half of a title is a translation, and many songs share it.
     """
     forms: set[str] = set()
+    title = _CREDIT_RE.sub("", title)
     for text in (title, _BRACKETED_RE.sub("", title), title.split(" - ")[0]):
         text = unicodedata.normalize("NFKC", text)
         cleaned = _NOISE_RE.sub(" ", text)

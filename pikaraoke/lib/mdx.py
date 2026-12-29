@@ -176,6 +176,71 @@ class MDX:
             yield mix[:, start : start + vocals.shape[1]] - vocals
 
 
+class VocalSpan:
+    """Finds where the singing starts and ends, from the vocals as they are separated.
+
+    The display that scrolls lyrics needs only the first and the last sound, so
+    this goes by loudness alone.
+    """
+
+    BLOCK_SECONDS = 0.05
+    # Loud enough to be singing: this share of the loud parts, but at least -40dB,
+    # which is where what the model leaves of the instruments mostly stays under.
+    SHARE = 0.15
+    FLOOR = 0.01
+    # And for this many blocks out of a stretch, so a click or drum hit doesn't count.
+    STRETCH = 10
+    NEEDED = 6
+
+    def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
+        self._block = round(sample_rate * self.BLOCK_SECONDS)
+        self._rest = np.zeros(0, np.float32)
+        self._loudness = np.zeros(0, np.float32)
+
+    def add(self, vocals: np.ndarray) -> None:
+        """Take in the next (channels, N) piece."""
+        power = np.concatenate([self._rest, np.mean(vocals**2, axis=0)])
+        whole = len(power) // self._block * self._block
+        self._rest = power[whole:]
+        blocks = np.sqrt(power[:whole].reshape(-1, self._block).mean(axis=1))
+        self._loudness = np.concatenate([self._loudness, blocks])
+
+    def find(self) -> tuple[float, float] | None:
+        """(first, last) second of singing so far, or None if there was none yet."""
+        audible = self._loudness[self._loudness > self.FLOOR]
+        if len(audible) < self.NEEDED:
+            return None
+        loud = self._loudness > max(self.FLOOR, self.SHARE * np.percentile(audible, 90))
+        stretches = np.convolve(loud, np.ones(self.STRETCH), mode="valid") >= self.NEEDED
+        at = np.flatnonzero(stretches)
+        if not len(at):
+            return None
+        first = at[0] + np.argmax(loud[at[0] :])
+        last = at[-1] + self.STRETCH - np.argmax(loud[at[-1] : at[-1] + self.STRETCH][::-1])
+        return round(float(first * self.BLOCK_SECONDS), 2), round(
+            float(last * self.BLOCK_SECONDS), 2
+        )
+
+
+def measure_span(song: str, no_vocals: str) -> tuple[float, float] | None:
+    """The vocal span of a song separated earlier: what differs between it and its track."""
+    rate = 8000  # plenty for loudness
+    mix = "[1:a]aeval=-val(0)|-val(1):c=same[b];[0:a]aresample=44100,aformat=channel_layouts=stereo[a]"
+    cmd = ["ffmpeg", "-v", "error", "-i", song, "-i", no_vocals, "-filter_complex"]
+    cmd += [f"{mix};[a][b]amix=inputs=2:normalize=0:duration=shortest"]
+    cmd += ["-ac", "1", "-ar", str(rate), "-f", "f32le", "-"]
+    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+    span = VocalSpan(rate)
+    span.add(np.frombuffer(raw, np.float32)[None, :])
+    return span.find()
+
+
+def write_span(path: str, span: tuple[float, float] | None) -> None:
+    """Add a line with what is known so far. The app reads the last one."""
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(span) + "\n")
+
+
 def decode(path: str, start: float = 0, length: float | None = None) -> np.ndarray:
     """Any audio or video file's audio as stereo float32 at 44.1kHz, shaped (2, N).
 
@@ -295,6 +360,12 @@ def main() -> None:
     parser.add_argument(
         "--seconds", type=float, default=BENCHMARK_SECONDS, help="audio per benchmark setup"
     )
+    parser.add_argument("--span", help="where to write the first and last second of singing")
+    parser.add_argument(
+        "--measure",
+        action="store_true",
+        help="only write --span, from INPUT and its vocals-removed track OUTPUT",
+    )
     args = parser.parse_args()
 
     if args.benchmark:
@@ -303,12 +374,22 @@ def main() -> None:
     if not args.input or not args.output:
         parser.error("input and output are required unless --benchmark")
 
+    if args.measure:
+        write_span(args.span, measure_span(args.input, args.output))
+        return
+
     separator = MDX(ensure_model(args.model_dir), args.threads, args.device)
     mix = decode(args.input)
+    span = VocalSpan()
+    done = 0
     with open(args.output, "wb") as out:
         for part in separator.instrumental(mix):
             out.write(to_pcm16(part))
             out.flush()
+            if args.span:
+                span.add(mix[:, done : done + part.shape[1]] - part)
+                write_span(args.span, span.find())
+            done += part.shape[1]
 
 
 if __name__ == "__main__":

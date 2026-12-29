@@ -4,6 +4,7 @@ import flask_babel
 from flask import abort, redirect, request, url_for
 from flask_smorest import Blueprint
 
+from pikaraoke.lib import lyrics_display
 from pikaraoke.lib.current_app import broadcast_event, get_karaoke_instance
 
 _ = flask_babel.gettext
@@ -62,6 +63,15 @@ def vocals(state):
         abort(400)
     k = get_karaoke_instance()
     k.set_vocals(state == "on")
+    return redirect(url_for("home.home"))
+
+
+@controller_bp.route("/lyrics/<mode>", methods=["POST"])
+def lyrics(mode):
+    """Choose how the lyrics are shown on the splash screen: karaoke, side or off."""
+    if mode not in lyrics_display.MODES:
+        abort(400)
+    get_karaoke_instance().lyrics_display.set_mode(mode)
     return redirect(url_for("home.home"))
 
 

@@ -195,3 +195,39 @@ class TestBenchmark:
                 result = mdx._time_setup("model.onnx", mdx.CPU, 1, [chunk, chunk])
         assert result["speed"] > 0
         assert len(result["_vocals"]) == 2
+
+
+class TestVocalSpan:
+    @staticmethod
+    def singing(*parts: tuple[float, float], seconds: float = 30, rate: int = 8000) -> np.ndarray:
+        """Stereo hiss as quiet as what is left of the instruments, louder in each part."""
+        voice = np.random.default_rng(0).standard_normal((2, int(seconds * rate))) * 0.003
+        for start, end in parts:
+            voice[:, int(start * rate) : int(end * rate)] *= 50
+        return voice.astype(np.float32)
+
+    def test_finds_the_first_and_last_sound(self):
+        span = mdx.VocalSpan(8000)
+        span.add(self.singing((5, 8), (12, 24)))
+        assert span.find() == pytest.approx((5, 24), abs=0.1)
+
+    def test_grows_a_piece_at_a_time(self):
+        voice = self.singing((5, 8), (12, 24))
+        span = mdx.VocalSpan(8000)
+        found = []
+        for start in range(0, voice.shape[1], 33333):
+            span.add(voice[:, start : start + 33333])
+            found.append(span.find())
+        assert found[0] is None
+        assert {round(f[0]) for f in found if f} == {5}
+        assert found[-1] == pytest.approx((5, 24), abs=0.1)
+
+    def test_a_click_is_not_singing(self):
+        span = mdx.VocalSpan(8000)
+        span.add(self.singing((1, 1.1), (12, 24), (28, 28.1)))
+        assert span.find() == pytest.approx((12, 24), abs=0.1)
+
+    def test_no_singing_at_all(self):
+        span = mdx.VocalSpan(8000)
+        span.add(self.singing())
+        assert span.find() is None

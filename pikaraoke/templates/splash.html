@@ -7,6 +7,10 @@
   rel="stylesheet"
   href="{{  url_for('static', filename='score.css') }}"
 />
+<link
+  rel="stylesheet"
+  href="{{  url_for('static', filename='lyrics.css') }}"
+/>
 <script src="{{ url_for('static', filename='js/subtitles-octopus.js') }}"></script>
 <script>
   // Use this config object to pass data from the jinja2 template to the splash.js code
@@ -29,6 +33,7 @@
     scorePhrasesUrl: "{{ url_for('splash.get_score_phrases') }}",
   };
 </script>
+<script src="{{ url_for('static', filename='js/lyrics.js') }}"></script>
 <script src="{{ url_for('static', filename='js/splash.js') }}"></script>
 {% endblock %} {% block body %}
 <div id="top-container" class="overlay">
@@ -115,6 +120,13 @@
   <video id="video" poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" disableRemotePlayback playsinline webkit-playsinline style="width: 100%; height: 100%; object-fit: contain;">
     <source id="video-source" src="" />
   </video>
+  <div id="lyrics" data-mode="off">
+    <div id="lyrics-karaoke">
+      <div class="lyrics-line"><span class="lyrics-words"></span><span class="lyrics-fill" aria-hidden="true"></span></div>
+      <div class="lyrics-line"><span class="lyrics-words"></span><span class="lyrics-fill" aria-hidden="true"></span></div>
+    </div>
+    <div id="lyrics-side"><div id="lyrics-side-text"></div></div>
+  </div>
 </div>
 
 <div id="bg-video-container" class="video-container">

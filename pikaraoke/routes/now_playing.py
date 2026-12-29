@@ -3,6 +3,7 @@
 import json
 import logging
 
+from flask import jsonify
 from flask_smorest import Blueprint
 
 from pikaraoke.lib.auth import public
@@ -21,3 +22,10 @@ def now_playing():
     except Exception as e:
         logging.error("Problem loading /nowplaying, pikaraoke may still be starting up: " + str(e))
         return ""
+
+
+@nowplaying_bp.route("/now_playing/lyrics")
+@public
+def now_playing_lyrics():
+    """Get the current song's lyrics, for the splash screen to show."""
+    return jsonify(get_karaoke_instance().lyrics_display.content())

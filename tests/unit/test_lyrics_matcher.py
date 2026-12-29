@@ -77,6 +77,9 @@ class TestQueries:
     def test_artist_and_title_come_first(self, name, first):
         assert SongName(name).queries()[0] == first
 
+    def test_words_around_the_artist_are_left_out_of_a_later_try(self):
+        assert "邓紫棋 泡沫" in SongName("#邓紫棋   一首《泡沫》惊艳全场！").queries()
+
     def test_tries_simplified_too(self):
         assert "张惠妹 听海" in SongName("張惠妹 - 聽海").queries()
 
@@ -121,6 +124,7 @@ class TestMatch:
             ("張惠妹 - 如果你也聽說", "听海", "张惠妹"),
             ("張惠妹 - 如果你也聽說", "如果你也听说", "周杰伦"),
             ("Adele - Hello", "Hello", "Lionel Richie"),
+            ("IU (아이유) - Good Day (좋은 날)", "GANADARA (Feat. 아이유)", "박재범"),
             ("Let It Go (Idina Menzel)", "Let It Go", "Demi Lovato"),
             # The English half of a title is shared by unrelated songs
             ("周杰倫 Jay Chou【告白氣球 Love Confession】", "Love Confession", "Ruben"),
@@ -130,6 +134,12 @@ class TestMatch:
     )
     def test_other_song_even_at_the_same_length(self, name, title, artist):
         assert SongName(name).match(result(title, artist), 200) is None
+
+    def test_a_qualifier_in_the_title_is_not_another_artist(self):
+        name = "All Too Well (10 Minute Version) (Taylor's Version) (Lyric Video)"
+        title = "All Too Well (10 Minute Version) (Taylor's Version)"
+        match = SongName(name).match(result(title, "Taylor Swift"), 200)
+        assert match and not match.artist_confirmed
 
     def test_another_recording_has_the_words_but_not_the_times(self):
         match = SongName("周杰倫 - 晴天 (演唱會 Live)").match(result("晴天", "周杰伦", 269), 310)
