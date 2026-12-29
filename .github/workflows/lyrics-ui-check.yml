@@ -1,0 +1,47 @@
+name: Lyrics screen check
+on:
+  push:
+    branches: [lyrics-live-check]
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - uses: astral-sh/setup-uv@v9.0.0
+    - name: Build
+      shell: pwsh
+      env:
+        UV_PYTHON_PREFERENCE: only-system
+      run: .\build_scripts\pyinstaller\build.ps1
+    - name: Play in Chrome
+      shell: pwsh
+      run: |
+        $songs = "$env:RUNNER_TEMP\songs"; mkdir $songs | Out-Null
+        copy scripts\ui_song.mp4 "$songs\Nobody - Made Up Song---abcdefghijk.mp4"
+        copy scripts\ui_song.lrc "$songs\Nobody - Made Up Song---abcdefghijk.lrc"
+        copy scripts\ui_song.mp4 "$songs\Subtitles---ccccccccccc.mp4"
+        python scripts\lrc2ass.py scripts\ui_song.lrc -o "$songs\Subtitles---ccccccccccc.ass"
+        copy scripts\ui_song.mp4 "$songs\Adele - Rolling in the Deep (Official Music Video)---bbbbbbbbbbb.mp4"
+        $proc = Start-Process dist\PiKaraoke\pikaraoke.exe -ArgumentList "--headless","-p",5577,"-d",$songs -PassThru -RedirectStandardOutput app.out -RedirectStandardError app.log
+        for ($i = 0; $i -lt 90 -and -not (Select-String -Path app.log -Pattern "Connect the player host" -Quiet); $i++) { Start-Sleep 1 }
+        cd scripts; npm init -y | Out-Null; npm install --no-audit --no-fund playwright-core 2>&1 | Select-Object -Last 1
+        node ui_check.mjs http://127.0.0.1:5577 $songs ..\shots
+        curl.exe -s -o NUL -X POST --data-urlencode "song_to_add=$songs\Adele - Rolling in the Deep (Official Music Video)---bbbbbbbbbbb.mp4" -d "song_added_by=T" http://127.0.0.1:5577/enqueue
+        Start-Sleep 8; cd ..
+        Select-String -Path app.log -Pattern "Lyrics|LRCLIB|Traceback|ERROR|lyrics|MonkeyPatch" | ForEach-Object { $_.Line }
+        dir "$songs\.lyrics"
+        taskkill.exe /T /F /PID $proc.Id | Out-Null
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: shots
+        path: |
+          shots
+          app.log
+        retention-days: 3
