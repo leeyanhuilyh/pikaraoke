@@ -36,6 +36,7 @@ STATE_CHANGING_ENDPOINTS = {
     "queue.enqueue_form",
     "queue.queue_edit",
     "controller.skip",
+    "controller.lyrics",
     "controller.pause",
     "controller.restart",
     "controller.transpose",

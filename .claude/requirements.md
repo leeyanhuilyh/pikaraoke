@@ -43,22 +43,39 @@
 
 #### User story
 
-- User should see lyrics for the song show up on screen at the right point in the track (or slightly before the words are sung)
+- User should see lyrics for the song show up on screen at the right point in the track (or slightly before the words are sung), also when the video has lyrics of its own
 - User should see both the current line and next line of the song
 - Lyrics should show up on the left and right of the screen, similar to how it is in karaoke screens
-- In cases where karaoke-style lyrics do not sync, lyrics can be shown on the side of the screen.
+- User should be able to decide that the lyrics don't match the song, and switch to a lyrics display on the right side of the screen, with one quick press during the song
+- User should not have to tune the timing of the lyrics
+- User should be able to turn the lyrics off
 
 #### Functional requirements
 
+Fetching
+
+- If the lyrics don't exist in the local database, they should be fetched from a website and saved with the song. LRCLIB only for now
+- Artist and title should be worked out from the YouTube title, English or Chinese, however it is dressed up. The app's existing title clean-up should be reused where possible
+- Lyrics of the wrong song are worse than none. The song's length should be used to pick the right version, and the other close results kept
+- Fetching should be done by the time the song is up for playback, and should never hold up a song
+- Later: other websites for the songs that LRCLIB doesn't have
+
+Synced display
+
 - Lyrics display should be synced up to when the singer actually starts singing
-- If lyrics file doesn't exist in local database, it needs to be fetched and synced up to the track
-- As one of the unique selling points of the app is that it allows different versions of songs (eg. live concert, covers, acoustic versions, etc.), it is expected that the lyrics do not sync well to the version of the song. In such cases, semi-static lyrics can be shown on the side of the screen.
-  - Best case scenario is for the lyrics to scroll along with the music. We can use soundwave amplitudes of the vocal track to figure out the start and end of the track and scroll the lyrics accordingly.
+- As one of the unique selling points of the app is that it allows different versions of songs (eg. live concert, covers, acoustic versions, etc.), it is expected that the lyrics do not sync well to the version of the song. That is what the side display is for
+- No syllable matching, and no control to shift the timing
+
+Side display
+
+- Lyrics should auto-scroll along with the song, with the vocal track as the cue: they start at its first sound and end at its last
+- Until the end of the vocals is known, the end of the song is used as an estimate. When it is known only the scrolling speed should change, gradually. The lyrics should never jump to another point
+- Should be light enough for old laptops, which are separating vocals at the same time
 
 #### Stage of Implementation
 
 - [ ] POC
-- [ ] Functional Testing
+- [X] Functional Testing
 - [ ] Optimisation
 - [ ] Implemented
 

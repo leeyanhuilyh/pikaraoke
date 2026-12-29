@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import re
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -120,8 +121,27 @@ def get_media_duration(file_path: str) -> int | None:
     try:
         duration = ffmpeg.probe(file_path)["format"]["duration"]
         return round(float(duration))
+    except FileNotFoundError:
+        # No ffprobe, as in the standalone Windows build, but ffmpeg says it too.
+        return _duration_from_ffmpeg(file_path)
     except:
         return None
+
+
+def _duration_from_ffmpeg(file_path: str) -> int | None:
+    """The duration ffmpeg prints about a file it is only asked to open."""
+    try:
+        info = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-i", file_path], capture_output=True, check=False
+        ).stderr.decode("utf-8", "replace")
+    except OSError as e:
+        logging.warning(f"Could not read the duration of {file_path}: {e}")
+        return None
+    match = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    if not match:
+        return None
+    hours, minutes, seconds = match.groups()
+    return round(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
 
 
 def build_ffmpeg_cmd(

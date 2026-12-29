@@ -71,6 +71,7 @@ EXPECTED_PUBLIC_ENDPOINTS = {
     "images.qrcode",
     "info.info",
     "now_playing.now_playing",
+    "now_playing.now_playing_lyrics",
     "queue.delete_download_error",
     "queue.enqueue_form",
     "queue.get_current_downloads",

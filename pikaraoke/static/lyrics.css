@@ -36,17 +36,20 @@
   right: 5vw;
   bottom: 19vh;
 }
-.lyrics-words,
-.lyrics-fill {
+.lyrics-line span {
+  display: inline-block;
   -webkit-text-stroke: 0.14em black;
   paint-order: stroke fill;
 }
 .lyrics-fill {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0;
+  overflow: hidden;
   color: cyan;
-  clip-path: inset(0 100% 0 0);
+  will-change: transform;
+}
+.lyrics-fill span {
+  will-change: transform;
 }
 #lyrics-side {
   position: absolute;

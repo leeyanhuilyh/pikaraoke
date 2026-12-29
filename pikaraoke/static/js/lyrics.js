@@ -9,7 +9,7 @@
 // singer lose their place.
 class LyricsScroll {
   static EASE_SECONDS = 4; // how gradually it takes on a new speed
-  static SEEK_SECONDS = 2; // a longer step than this is the video being moved
+  static SEEK_SECONDS = 5; // a longer step than this is the video being moved
   static MAX_SPEEDUP = 2.5; // times the speed for the whole song, when it is behind
 
   constructor() {
@@ -47,9 +47,6 @@ class LyricsScroll {
 }
 
 class LyricsDisplay {
-  // Often enough to look smooth, and half the work of drawing at the screen's rate.
-  static FRAME_MS = 30;
-
   constructor(root, video) {
     this.root = root;
     this.video = video;
@@ -57,6 +54,7 @@ class LyricsDisplay {
       element,
       words: element.querySelector(".lyrics-words"),
       fill: element.querySelector(".lyrics-fill"),
+      filled: element.querySelector(".lyrics-fill span"),
       line: null,
     }));
     this.panel = root.querySelector("#lyrics-side");
@@ -65,9 +63,13 @@ class LyricsDisplay {
     this.info = null;
     this.song = null;
     this.lines = [];
-    this.lastFrame = 0;
     this.frame = null;
-    window.addEventListener("resize", () => this.layOut());
+    this.height = 0;
+    this.visible = 0;
+    // Sizes are only read when one changes, since reading them on every frame makes
+    // the browser work out the layout again each time.
+    const resized = new ResizeObserver(() => this.layOut());
+    [root, this.panel, this.text].forEach((element) => resized.observe(element));
   }
 
   // Take in a now_playing update.
@@ -96,14 +98,9 @@ class LyricsDisplay {
         })
       );
     }
-    if (this.root.dataset.mode !== this.info.mode) {
-      this.root.dataset.mode = this.info.mode;
-      this.layOut();
-    } else if (!this.height) {
-      this.layOut();
-    }
+    this.root.dataset.mode = this.info.mode;
     this.draw();
-    if (this.frame === null) this.frame = requestAnimationFrame((now) => this.tick(now));
+    if (this.frame === null) this.nextFrame();
   }
 
   clear() {
@@ -113,23 +110,24 @@ class LyricsDisplay {
     this.text.replaceChildren();
     this.scroll.reset();
     this.slots.forEach((slot) => this.show(slot, null));
-    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    if (this.frame !== null) this.video.cancelVideoFrameCallback(this.frame);
     this.frame = null;
   }
 
-  // Sizes are only read here, since reading them on every frame makes the browser
-  // work out the layout again each time.
   layOut() {
     this.height = this.text.offsetHeight;
     this.visible = this.panel.clientHeight;
-    this.slots.forEach((slot) => slot.line && this.fit(slot));
+    this.slots.forEach((slot) => this.fit(slot));
+    if (this.info) this.draw();
   }
 
-  tick(now) {
-    this.frame = requestAnimationFrame((next) => this.tick(next));
-    if (now - this.lastFrame < LyricsDisplay.FRAME_MS || this.video.paused) return;
-    this.lastFrame = now;
-    this.draw();
+  // Along with the video's own frames, so that the screen is not put together more
+  // often than the video already makes it. None come while it is paused.
+  nextFrame() {
+    this.frame = this.video.requestVideoFrameCallback(() => {
+      this.nextFrame();
+      this.draw();
+    });
   }
 
   draw() {
@@ -166,7 +164,12 @@ class LyricsDisplay {
     const sung = Math.min(1, Math.max(0, (now - line.start) / (line.end - line.start)));
     if (sung !== slot.sung) {
       slot.sung = sung;
-      slot.fill.style.clipPath = `inset(-20% ${((1 - sung) * 100).toFixed(2)}% -20% 0)`;
+      // The coloured words stay in place inside a window that slides over them.
+      // Moving things takes the graphics chip nothing, where clipping the words
+      // would have them drawn again on every frame.
+      const hidden = ((1 - sung) * 100).toFixed(2);
+      slot.fill.style.transform = `translateX(-${hidden}%)`;
+      slot.filled.style.transform = `translateX(${hidden}%)`;
     }
   }
 
@@ -174,7 +177,7 @@ class LyricsDisplay {
     slot.line = line;
     slot.sung = null;
     slot.words.textContent = line ? line.text : "";
-    slot.fill.textContent = line ? line.text : "";
+    slot.filled.textContent = line ? line.text : "";
     if (line) this.fit(slot);
   }
 

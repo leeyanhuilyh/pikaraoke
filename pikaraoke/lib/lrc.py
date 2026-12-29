@@ -11,6 +11,13 @@ READ_AHEAD_SECONDS = 6.0
 # How long a line stays after it is sung, when there is no next one yet.
 LINGER_SECONDS = 2.0
 
+MAX_CREDIT_LINES = 15
+_CREDIT_RE = re.compile(
+    r"\s*[^:：]{0,12}(?:作[詞词曲]|[詞词曲]|[編编監监][曲制製]|[制製]作|[錄录混]音|母[帶带]|吉他|[鍵键][盤盘]|和[聲声]"
+    r"|lyrics?|lyricist|compos(?:er|ed)|written|arrang(?:er|ed)|produc(?:er|ed))"
+    r"(?:\s+by)?[^:：]{0,12}[:：]",
+    re.IGNORECASE,
+)
 _WORD_RE = re.compile(r"[A-Za-z0-9\u00c0-\u024f'\u2019]+|[^\s\W]")
 _TAG_RE = re.compile(r"\[[^\]]*\]|<\d+:\d+(?:[.:]\d+)?>")
 _TIME_RE = re.compile(r"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]")
@@ -68,6 +75,15 @@ def _singing_seconds(words: str) -> float:
     """The longest a line is likely to be sung for: a word, or a CJK character, at a time."""
     units = len(_WORD_RE.findall(words)) + PAUSE_UNITS * words.count(" ")
     return max(1.0, units * UNIT_SECONDS)
+
+
+def credit_lines(lines: list[str]) -> int:
+    """How many lines at the top only say who wrote the song, as Chinese lyrics often start with.
+
+    They aren't sung, and would put the side display's scrolling behind.
+    """
+    credits = [i for i, line in enumerate(lines[:MAX_CREDIT_LINES]) if _CREDIT_RE.match(line)]
+    return credits[-1] + 1 if credits else 0
 
 
 def plain_text(lrc: str) -> str:
