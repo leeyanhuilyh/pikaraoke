@@ -20,8 +20,12 @@ function Test-Start([string]$label, [hashtable]$redirect) {
         Write-Host "yt-dlp version shown: '$version'"
         $search = curl.exe -s -o NUL -w "%{http_code}" "http://127.0.0.1:${port}/search?search_string=test&non_karaoke=true"
         Write-Host "search returned HTTP $search"
+        curl.exe -s -o smoke-logs.zip "http://127.0.0.1:$port/logs"
+        Expand-Archive smoke-logs.zip -DestinationPath smoke-logs -Force
+        $zipped = @(Get-ChildItem smoke-logs | Select-String -Pattern "PiKaraoke version").Count
+        Write-Host "logs downloaded: $zipped with a start in them"
         # Search reaches YouTube, which can turn CI machines away, so only report it
-        return $version -match "^\d{4}\.\d{2}\.\d{2}"
+        return $version -match "^\d{4}\.\d{2}\.\d{2}" -and $zipped -gt 0
     } finally {
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
@@ -50,7 +54,7 @@ $results = [ordered]@{
     "output redirected"   = Test-Start "output redirected" @{ RedirectStandardOutput = "smoke-out2.log"; RedirectStandardError = "smoke-err2.log" }
 }
 $results | Format-Table -AutoSize | Out-String | Write-Host
-if ($results.Values -contains $false) { throw "The standalone build could not run yt-dlp" }
+if ($results.Values -contains $false) { throw "The standalone build could not run yt-dlp or send its logs" }
 
 # Each start above was killed, like a crash, and its yt-dlp runs are the same exe, which
 # must not make logs of their own
