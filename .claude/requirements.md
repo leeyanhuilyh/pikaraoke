@@ -55,6 +55,13 @@
 - As one of the unique selling points of the app is that it allows different versions of songs (eg. live concert, covers, acoustic versions, etc.), it is expected that the lyrics do not sync well to the version of the song. In such cases, semi-static lyrics can be shown on the side of the screen.
   - Best case scenario is for the lyrics to scroll along with the music. We can use soundwave amplitudes of the vocal track to figure out the start and end of the track and scroll the lyrics accordingly.
 
+#### Stage of Implementation
+
+- [ ] POC
+- [ ] Functional Testing
+- [ ] Optimisation
+- [ ] Implemented
+
 ### Vocal and Instrumental Track Volume Control
 
 Note: through testing, the non-vocal track obtained after vocal separation can be quite soft (I don't think it's the fault of the vocal separation module).
@@ -72,7 +79,27 @@ Note: through testing, the non-vocal track obtained after vocal separation can b
 
 #### Stage of Implementation
 
-- [X] POC
+- [ ] POC
 - [ ] Functional Testing
 - [ ] Optimisation
 - [ ] Implemented
+
+### Windows standalone build
+
+#### User story
+
+- User should be able to run the app on any old Windows laptop without installing Python or Docker
+- User should be able to download and play songs straight away, without updating yt-dlp first
+
+#### Functional requirements
+
+- App should come as a folder that can be unzipped and started by double-clicking `pikaraoke.exe`, with everything it needs inside
+- Build should run on GitHub Actions and include the latest yt-dlp each time
+- Pitch change and vocal track toggle should work the same as when running from Python
+
+#### Stage of Implementation
+
+- [ ] POC
+- [ ] Functional Testing
+- [ ] Optimisation
+- [X] Implemented

@@ -12,7 +12,7 @@ Implemented (PR 5, Dec 20 2026; PR 7, Dec 29 2026). Vocals are removed by the MD
 
 ## Lyrics display
 
-Not started: no branch or PR has any work on it.
+Early trial only, nothing committed: no branch or PR has any work on it. On Sep 14 2026 a hand-timed `.ass` file placed next to the song showed two alternating karaoke lines (upper left and lower right, filling as they are sung) with the app's existing `.ass` subtitle support. A small script, `lrc2ass.py`, then turned LRCLIB's synced lyrics into such a file, with an offset for versions that start earlier or later; it was only shared in that Claude Code session. LRCLIB gives only the start time of each line, so the fill within a line is evenly spread rather than matched to the singing. Not done yet: fetching lyrics in the app, matching them to the version of the song being played, and the scrolling fallback at the side of the screen.
 
 ## Vocal and instrumental track volume control
 
@@ -20,4 +20,4 @@ No branch or PR has any work on it yet. The app has a single volume for the whol
 
 ## Windows standalone build
 
-Merged (PR 6, Dec 27 2026); not listed in requirements.md. A GitHub Actions workflow builds a zip (165MB) that runs on Windows with nothing installed: it carries its own Python, ffmpeg, deno and the newest yt-dlp, and has vocal separation on by default. Each build is started and played for 90 seconds with ten key and vocals switches before it is uploaded. Fixed along the way: search failing with WinError 50, songs freezing on locked playlists, the server stalling after many switches, the model download failing on missing certificates, and the app freezing when console text was selected. Tested by hand on the Surface Pro 6.
+Implemented (PR 6, Dec 27 2026). A GitHub Actions workflow builds a zip (165MB) that runs on Windows with nothing installed: it carries its own Python, ffmpeg, deno and the newest yt-dlp, and has vocal separation on by default. Each build is started and played for 90 seconds with ten key and vocals switches before it is uploaded. Fixed along the way: search failing with WinError 50, songs freezing on locked playlists, the server stalling after many switches, the model download failing on missing certificates, and the app freezing when console text was selected. Tested by hand on the Surface Pro 6.
