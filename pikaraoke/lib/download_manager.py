@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shlex
 import subprocess
 import uuid
 from queue import Queue
@@ -458,7 +459,10 @@ class DownloadManager:
             self._youtubedl_proxy,
             self._additional_ytdl_args,
         )
-        logging.debug("yt-dlp command: " + " ".join(cmd))
+        # The proxy and the user's own arguments can hold a login
+        private = {self._youtubedl_proxy, *shlex.split(self._additional_ytdl_args or "")}
+        shown = ["(hidden)" if arg in private else arg for arg in cmd]
+        logging.debug("yt-dlp command: " + " ".join(shown))
 
         try:
             rc, output = self._run_ytdl(cmd)

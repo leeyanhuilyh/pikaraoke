@@ -31,6 +31,19 @@ function Test-Start([string]$label, [hashtable]$redirect) {
     }
 }
 
+# Logs of 12 earlier runs, one of them open as if another copy were still writing it,
+# and a file that isn't the app's to delete
+$logs = Join-Path $env:APPDATA "pikaraoke\logs"
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$oldLogs = 1..12 | ForEach-Object {
+    $old = New-Item -Force -Path (Join-Path $logs ("pikaraoke-20260101-0000{0:d2}-1-1.log" -f $_)) -Value "old run"
+    $old.LastWriteTime = [datetime]"2026-01-01" + [timespan]::FromMinutes($_)
+    $old.FullName
+}
+$openLog = [IO.File]::Open($oldLogs[0], "Open", "Write", "Read")
+$notOurs = New-Item -Force -Path (Join-Path $logs "notes.log") -Value "keep me"
+$notOurs.LastWriteTime = [datetime]"2025-01-01"
+
 $results = [ordered]@{
     "own console"         = Test-Start "own console" @{}
     "stderr redirected"   = Test-Start "stderr redirected" @{ RedirectStandardError = "smoke-err.log" }
@@ -38,6 +51,22 @@ $results = [ordered]@{
 }
 $results | Format-Table -AutoSize | Out-String | Write-Host
 if ($results.Values -contains $false) { throw "The standalone build could not run yt-dlp" }
+
+# Each start above was killed, like a crash, and its yt-dlp runs are the same exe, which
+# must not make logs of their own
+Write-Host "--- saved logs ---" -ForegroundColor Cyan
+Get-ChildItem $logs | Sort-Object LastWriteTime | Format-Table Name, Length, LastWriteTime | Out-String | Write-Host
+$newLogs = @(Get-ChildItem $logs -Filter "pikaraoke-*.log" | Where-Object { $_.FullName -notin $oldLogs })
+if ($newLogs.Count -ne $results.Count) { throw "Expected $($results.Count) new logs, found $($newLogs.Count)" }
+foreach ($log in $newLogs) {
+    if (-not (Select-String -Path $log.FullName -Pattern "PiKaraoke version" -Quiet)) { throw "$log is incomplete" }
+}
+Get-Content $newLogs[0].FullName | Write-Host
+$openLog.Close()
+$left = @($oldLogs | Where-Object { Test-Path $_ })
+# The 7 newest make 10 with the 3 above, and the open one could not be deleted
+if ($left.Count -ne 8 -or $left[0] -ne $oldLogs[0]) { throw "Old logs left: $left" }
+if (-not (Test-Path $notOurs)) { throw "The cleanup deleted a file that is not a log of the app" }
 
 # Playback: a generated four-minute .webm song (which, unlike .mp4, is transcoded),
 # fetched for 90 s the way the browser player does, switching key and vocals as it

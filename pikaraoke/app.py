@@ -42,6 +42,7 @@ from pikaraoke.lib.get_platform import (
     is_frozen,
     is_windows,
 )
+from pikaraoke.lib.run_log import start_logging
 from pikaraoke.lib.song_manager import SongManager
 from pikaraoke.lib.url_prefix import BasePathMiddleware
 from pikaraoke.lib.youtube_dl import upgrade_youtubedl
@@ -245,15 +246,11 @@ def main() -> None:
     Initializes the Flask server, Karaoke engine, and splash screen.
     Blocks until the application is terminated.
     """
+    args = parse_pikaraoke_args()
+    start_logging(int(args.log_level))  # first, so that a failed start is in the log
+
     compile_translations()
     platform = get_platform()
-
-    args = parse_pikaraoke_args()
-
-    # --- LOGGING SETUP ---
-    # Optional: Force the log file to go to AppData too, so you can debug installation issues
-    # log_path = os.path.join(get_data_directory(), 'pikaraoke.log')
-    # logging.basicConfig(filename=log_path, level=logging.INFO)
 
     if not is_ffmpeg_installed():
         logging.error(

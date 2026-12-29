@@ -873,6 +873,20 @@
 					</ul>
 				</div>
 			</div>
+			<header class="card-header py-3 px-5">
+					{# MSG: Header of the section for downloading the log files, on the info page. #}
+					<h3 class="m-0">{% trans %}Logs{% endtrans %}</h3>
+			</header>
+			<div class="card-content">
+				<div class="content">
+					{# MSG: Explains where the log files are. The placeholders are a folder and a number of files. #}
+					<p>{% trans %}Each start is logged to a new file in {{ logs_dir }} on the computer running PiKaraoke. The newest {{ max_log_files }} files are kept.{% endtrans %}</p>
+					{# MSG: Button that downloads all the log files as one zip. #}
+					<a class="button is-primary is-inverted no-spa" href="{{ url_for('admin.download_logs') }}">{% trans %}Download logs{% endtrans %}</a>
+					{# MSG: Warns the host about what the downloaded log files contain. #}
+					<p class="is-size-7 has-text-warning mt-3">{% trans %}Logs can include song names, searches, singers' names and network addresses.{% endtrans %}</p>
+				</div>
+			</div>
 		</div>
 
 		{# MSG: Title of the updates section. #}

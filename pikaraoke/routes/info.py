@@ -21,6 +21,7 @@ from pikaraoke.lib.get_platform import (
     is_linux,
     is_running_in_docker,
 )
+from pikaraoke.lib.run_log import MAX_LOG_FILES, logs_dir
 
 _ = flask_babel.gettext
 
@@ -104,6 +105,8 @@ def info():
         mic_passthrough_enabled=k.enable_mic_passthrough,
         keep_awake=k.keep_awake,
         keep_awake_unsupported=keep_awake.unsupported_reason(),
+        logs_dir=logs_dir(),
+        max_log_files=MAX_LOG_FILES,
     )
 
 

@@ -238,7 +238,12 @@ def get_search_results(query: str) -> list[SearchResult]:
     cmd = yt_dlp_cmd + ["-j", "--no-playlist", "--flat-playlist", yt_search]
     logging.debug(f"yt-dlp search command: {' '.join(cmd)}")
     try:
-        output = subprocess.check_output(cmd).decode("utf-8", "ignore")
+        result = subprocess.run(cmd, capture_output=True, check=False)
+        # Passed on through sys.stderr, which the log file copies: yt-dlp's reason for a
+        # failed search would otherwise only show on the console.
+        sys.stderr.write(result.stderr.decode("utf-8", "ignore"))
+        result.check_returncode()
+        output = result.stdout.decode("utf-8", "ignore")
         logging.debug(f"Search results: {output}")
         results = []
         for line in output.split("\n"):

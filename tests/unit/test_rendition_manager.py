@@ -1,5 +1,6 @@
 """Unit tests for rendition_manager module."""
 
+import threading
 import time
 from unittest.mock import MagicMock, call, patch
 
@@ -12,6 +13,7 @@ from pikaraoke.lib.rendition_manager import (
     PACE_MIN_LEAD_SECONDS,
     Rendition,
     RenditionManager,
+    _wait_until_ready,
     audio_playlist_path,
     build_master_playlist,
     rendition_label,
@@ -225,6 +227,14 @@ class TestRenditionManagerStart:
 
         assert max(r.semitones for r in rm._window) == MAX_SEMITONES
         assert min(r.semitones for r in rm._window) == -1
+
+
+def test_ffmpegs_reason_for_failing_is_logged(tmp_path, caplog):
+    proc = MagicMock(**{"poll.return_value": 1, "stderr.read.return_value": b"Invalid data\n"})
+
+    assert not _wait_until_ready(str(tmp_path), "video_", "x.m3u8", proc, threading.Event())
+
+    assert "exited with code 1 rendering video_: Invalid data" in caplog.text
 
 
 class TestRenditionManagerIsSwitchable:

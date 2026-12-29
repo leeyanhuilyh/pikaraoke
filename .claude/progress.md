@@ -21,3 +21,7 @@ No branch or PR has any work on it yet. The app has a single volume for the whol
 ## Windows standalone build
 
 Implemented (PR 6, Dec 27 2026). A GitHub Actions workflow builds a zip (165MB) that runs on Windows with nothing installed: it carries its own Python, ffmpeg, deno and the newest yt-dlp, and has vocal separation on by default. Each build is started and played for 90 seconds with ten key and vocals switches before it is uploaded. Fixed along the way: search failing with WinError 50, songs freezing on locked playlists, the server stalling after many switches, the model download failing on missing certificates, and the app freezing when console text was selected. Tested by hand on the Surface Pro 6.
+
+## Saved logs
+
+Implemented (PR 9, Dec 2026). Everything the console shows is also written to a new file at each start, in `%APPDATA%\pikaraoke\logs` on Windows and `~/.pikaraoke/logs` elsewhere, line by line so that it survives a crash. The newest 10 files are kept and a file that reaches 5MB continues in a new one, so the logs take 50MB at most; both limits are constants at the top of `pikaraoke/lib/run_log.py`. "Download logs" on the Info page gives the host all of them in one zip, since after a crash the useful one is the previous run's. Errors from yt-dlp searches and from ffmpeg failing to prepare a song, which used to reach only the console or nothing at all, are in the log too, and passwords are left out. Not covered: a crash before the app has loaded, and the last seconds before the whole computer loses power.
