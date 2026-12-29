@@ -1,42 +1,30 @@
 import json, subprocess, sys, time
-import requests
+from concurrent.futures import ThreadPoolExecutor
 from pikaraoke.lib.lyrics_manager import find_lyrics, summary
 from pikaraoke.lib.lyrics_matcher import SongName
-from pikaraoke.lib.lyrics_sources import create_sources, SourceUnavailable, Lrclib, Netease
-
-for host in ("https://music.163.com/robots.txt", "https://lrclib.net/robots.txt"):
-    try:
-        r = requests.get(host, timeout=10, headers={"User-Agent": "PiKaraoke/1.23.0"})
-        print(host, r.status_code, r.text[:600])
-    except Exception as e:
-        print(host, repr(e))
-
-QUERIES = open("scripts/live_queries.txt", encoding="utf-8").read().split("\n")
-songs = []
-for q in filter(None, QUERIES):
+from pikaraoke.lib.lrc import parse_lrc
+from pikaraoke.lib.lrclib import Lrclib, LrclibUnavailable
+def yt(q):
     out = subprocess.run([sys.executable, "-m", "yt_dlp", "--flat-playlist", "-j", f"ytsearch1:{q}"], capture_output=True, text=True)
     try:
-        v = json.loads(out.stdout.splitlines()[0]); songs.append((v["title"], v["duration"]))
-    except Exception as e:
-        print("yt search failed", q, out.stderr[-300:])
-sources = {n: create_sources(n) for n in ("lrclib", "netease")}
-both = [sources["lrclib"][0], sources["netease"][0]]
-print("=== query behaviour")
-for name, _ in songs[:6]:
-    for q in SongName(name).queries():
-        for s in both:
-            try:
-                res = s.search(q); print(s.name, repr(q), len(res), [(r.title, r.artist, r.duration) for r in res[:3]])
-            except SourceUnavailable as e:
-                print(s.name, repr(q), "UNAVAILABLE", str(e)[:200])
-tot = dict(lrclib=0, netease=0, both=0)
+        v = json.loads(out.stdout.splitlines()[0]); return (v["title"], v["duration"])
+    except Exception:
+        print("yt search failed", q, out.stderr[-200:])
+qs = [q for q in open("scripts/live_queries.txt", encoding="utf-8").read().split("\n") if q]
+with ThreadPoolExecutor(4) as pool:
+    songs = [s for s in pool.map(yt, qs) if s]
+lib = Lrclib(); n = dict(found=0, synced_fits=0)
 for name, dur in songs:
-    print(f"\n{name} [{dur}s]")
-    for label, src in (("lrclib", sources["lrclib"]), ("netease", sources["netease"])):
-        t = time.time(); found, ok = find_lyrics(name, dur, src)
-        tot[label] += bool(found)
-        print(f"   {label:8} {time.time()-t:4.1f}s {summary(found, ok)}")
-        if found and label == "netease":
-            first = (found[0][1].plain or "").splitlines()[:1]
-            print("      first line looks like a credit:", any(":" in x or "：" in x for x in first))
-print(len(songs), tot)
+    t = time.time(); before = lib._last_request
+    try:
+        found = find_lyrics(name, dur, lib)
+    except LrclibUnavailable as e:
+        print(name, "UNAVAILABLE", e); continue
+    n["found"] += bool(found); fits = bool(found) and found[0][0].timing == "fits" and bool(found[0][1].synced)
+    n["synced_fits"] += fits
+    print(f"\n{name} [{dur}s] {time.time()-t:.1f}s\n   {summary(found)}")
+    for m, r in found[1:4]: print("      also", r.artist, "-", r.title, m.length_difference, m.artist_confirmed, bool(r.synced))
+    if found and found[0][1].synced:
+        ls = parse_lrc(found[0][1].synced); print("      lines", len(ls), "first at", ls[0][0], "last at", ls[-1][0], "longest line", max(len(x) for _, x in ls))
+    if not found: print("      queries", SongName(name).queries())
+print(len(songs), n)
