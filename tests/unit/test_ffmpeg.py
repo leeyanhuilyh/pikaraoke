@@ -161,6 +161,22 @@ class TestGetMediaDuration:
             result = get_media_duration("/path/to/video.mp4")
             assert result == 120
 
+    @pytest.mark.parametrize(
+        "printed, duration",
+        [
+            (b"  Duration: 01:03:03.46, start: 0.000000, bitrate: 128 kb/s", 3783),
+            (b"  Duration: N/A, bitrate: N/A", None),
+            (b"x.mp4: No such file or directory", None),
+        ],
+    )
+    def test_asks_ffmpeg_where_there_is_no_ffprobe(self, printed, duration):
+        """The standalone Windows build only comes with ffmpeg."""
+        with (
+            patch("pikaraoke.lib.ffmpeg.ffmpeg.probe", side_effect=FileNotFoundError),
+            patch("pikaraoke.lib.ffmpeg.subprocess.run", return_value=MagicMock(stderr=printed)),
+        ):
+            assert get_media_duration("/path/to/video.mp4") == duration
+
 
 class TestIsTransposeEnabledIndexError:
     """Additional tests for is_transpose_enabled IndexError handling."""
