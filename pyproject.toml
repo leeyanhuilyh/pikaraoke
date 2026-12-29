@@ -1,6 +1,6 @@
 [project]
 name = "pikaraoke"
-version = "1.23.0+yh.1"
+dynamic = ["version"]
 description = "Youtube-based Karaoke machine for Raspberry Pi, OSX, Windows, and Linux"
 authors = [{name = "Vic Wong"}]
 readme = "docs/README.md"
@@ -73,6 +73,10 @@ Repository = "https://github.com/vicwomg/pikaraoke"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# The only place the version is written, so a release edits one file.
+[tool.hatch.version]
+path = "pikaraoke/version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["pikaraoke"]

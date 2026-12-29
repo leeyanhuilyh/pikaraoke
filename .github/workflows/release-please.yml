@@ -79,7 +79,7 @@ jobs:
     - name: Extract version number
       id: get_version
       run: |
-        version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+        version=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' pikaraoke/version.py)
         echo "VERSION=$version" >> $GITHUB_ENV
 
     - name: Build Package
