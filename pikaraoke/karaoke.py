@@ -268,7 +268,7 @@ class Karaoke:
             songs_dir=self.download_path,
         )
         self.vocal_separator.start()
-        self.lyrics = LyricsManager(preferences=self.preferences, songs_dir=self.download_path)
+        self.lyrics = LyricsManager(events=self.events, songs_dir=self.download_path)
         self.lyrics.start()
         self.song_manager = SongManager(
             self.download_path,
@@ -991,6 +991,8 @@ class Karaoke:
                 if len(self.queue_manager.queue) > 0 and not self.playback_controller.is_playing:
                     self.reset_now_playing()
                     self.separate_next_song()
+                    # Usually long done, but it may have been queued while offline.
+                    self.lyrics.queue_fetch(self.queue_manager.queue[0]["file"], next_up=True)
                     # Splash delay between songs
                     splash_delay = self.preferences.get_or_default("splash_delay")
                     i = 0

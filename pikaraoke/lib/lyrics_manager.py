@@ -1,8 +1,8 @@
 """Fetches each song's lyrics once, in the background, and keeps them with the song.
 
-Lyrics are looked up when a song is downloaded or queued, so they are usually
-there by its turn. Nothing ever waits for them: a song without internet, or
-whose lyrics no website has, plays as it always did.
+Lyrics are looked up when a song is downloaded or queued, and again if need be
+when it is up next, so they are usually there by its turn. Nothing ever waits for them: a song without internet, or
+whose lyrics LRCLIB doesn't have, plays as it always did.
 """
 
 import json
@@ -14,23 +14,18 @@ from dataclasses import asdict
 from gevent import Greenlet, sleep, spawn, spawn_later
 from gevent.event import Event
 
+from pikaraoke.lib.events import EventSystem
 from pikaraoke.lib.ffmpeg import get_media_duration
+from pikaraoke.lib.file_resolver import is_cdg_file
+from pikaraoke.lib.lrc import plain_text
+from pikaraoke.lib.lrclib import Lrclib, LrclibUnavailable
 from pikaraoke.lib.lyrics_matcher import FITS, LyricsResult, Match, SongName
-from pikaraoke.lib.lyrics_sources import (
-    LyricsSource,
-    SourceUnavailable,
-    create_sources,
-    plain_text,
-)
-from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.song_list import LYRICS_DIR_NAME
 from pikaraoke.lib.song_manager import SongManager
 from pikaraoke.lib.vocal_separator import cache_key
 
-# How many results are kept: the chosen one, and the next best to pick from.
+# How many results are kept: the chosen one, and the next best.
 MAX_KEPT_RESULTS = 5
-# How many results' lyrics are loaded from a website that sends them one by one.
-MAX_LOADED_RESULTS = 3
 # LRCLIB is added to all the time, so a song it lacked is worth asking for again.
 NOT_FOUND_EXPIRY_SECONDS = 7 * 24 * 60 * 60
 RETRY_SECONDS = 90
@@ -47,63 +42,50 @@ def _rank(fit: _Fit) -> tuple:
     return (
         not (match.timing == FITS and result.synced),
         not match.artist_confirmed,
-        match.length_difference if match.length_difference is not None else float("inf"),
         not result.synced,
+        match.length_difference if match.length_difference is not None else float("inf"),
     )
 
 
-def find_lyrics(
-    name: str, duration: float | None, sources: list[LyricsSource]
-) -> tuple[list[_Fit], bool]:
-    """Look a song up, one website after another until one has lyrics whose times fit.
+def find_lyrics(name: str, duration: float | None, lrclib: Lrclib) -> list[_Fit]:
+    """Search for a song's lyrics until some turn up whose line times fit it.
 
     Args:
         name: The song's file name, without extension and YouTube ID.
         duration: The song's length in seconds, if known.
 
     Returns:
-        What was found, best first, and whether every website that was needed answered.
+        What was found, best first.
+
+    Raises:
+        LrclibUnavailable: LRCLIB didn't answer, and had not found anything before that.
     """
     song = SongName(name)
-    found: list[_Fit] = []
-    all_answered = True
-    for source in sources:
+    found: dict[str, _Fit] = {}
+    for query in song.queries():
         try:
-            for query in song.queries():
-                fits = _search(song, duration, source, query)
-                known = {(r.source, r.id) for _, r in found}
-                found += [f for f in fits if (f[1].source, f[1].id) not in known]
-                found.sort(key=_rank)
-                if found and _rank(found[0])[:2] == (False, False):
-                    return found, True
-        except SourceUnavailable as e:
-            logging.warning(f"Lyrics source unavailable: {e}")
-            all_answered = False
-    return found, all_answered
-
-
-def _search(
-    song: SongName, duration: float | None, source: LyricsSource, query: str
-) -> list[_Fit]:
-    """One search's results that fit the song and have lyrics, best first."""
-    fits = [(m, r) for r in source.search(query) if (m := song.match(r, duration))]
-    fits.sort(key=_rank)
-    if fits and not any(r.synced or r.plain for _, r in fits):
-        fits = fits[:MAX_LOADED_RESULTS]
-        for _, result in fits:
-            source.load(result)
-    for _, result in fits:
-        if result.synced and not result.plain:
-            result.plain = plain_text(result.synced)
-    return [(m, r) for m, r in fits if r.synced or r.plain]
+            results = lrclib.search(query)
+        except LrclibUnavailable:
+            if found:
+                break
+            raise
+        for result in results:
+            match = song.match(result, duration)
+            if match:
+                result.plain = result.plain or plain_text(result.synced or "")
+                found.setdefault(result.id, (match, result))
+        if any(_rank(fit)[:2] == (False, False) for fit in found.values()):
+            break
+    return sorted(found.values(), key=_rank)
 
 
 class LyricsManager:
     """Keeps a file of lyrics for each song, filled in by a background worker."""
 
-    def __init__(self, preferences: PreferenceManager, songs_dir: str) -> None:
+    def __init__(self, events: EventSystem, songs_dir: str) -> None:
+        self._events = events
         self._songs_dir = songs_dir
-        self._sources = create_sources(preferences.get_or_default("lyrics_sources"))
+        self._lrclib = Lrclib()
         self._pending: list[tuple[str, int]] = []  # (song path, attempts so far)
         self._current: str | None = None
         self._wake = Event()
@@ -133,12 +115,18 @@ class LyricsManager:
         saved = self._load(song_path)
         return saved["results"][0] if saved and saved["results"] else None
 
-    def queue_fetch(self, song_path: str, attempts: int = 0) -> None:
-        """Look this song's lyrics up in the background, unless that has been done."""
+    def queue_fetch(self, song_path: str, attempts: int = 0, next_up: bool = False) -> None:
+        """Look this song's lyrics up in the background, unless that has been done.
+
+        Args:
+            attempts: How often this has failed already because LRCLIB was down.
+            next_up: The song is about to play, so it goes ahead of the others.
+        """
         waiting = any(path == song_path for path, _ in self._pending)
-        if not self._sources or waiting or song_path == self._current:
+        if song_path == self._current or (waiting and not next_up):
             return
-        self._pending.append((song_path, attempts))
+        self._pending = [p for p in self._pending if p[0] != song_path]
+        self._pending.insert(0 if next_up else len(self._pending), (song_path, attempts))
         self._wake.set()
 
     def remove(self, song_path: str) -> None:
@@ -191,10 +179,10 @@ class LyricsManager:
             logging.warning(f"Could not save lyrics of {song_path}: {e}")
 
     def _needs_fetch(self, song_path: str, name: str) -> bool:
-        if self._own_file(song_path):
+        if self._own_file(song_path) or is_cdg_file(song_path):
             return False
         saved = self._load(song_path)
-        if saved is None or not saved["complete"]:
+        if saved is None:
             return True
         if saved["results"]:
             return False
@@ -211,60 +199,50 @@ class LyricsManager:
             song_path, attempts = self._pending.pop(0)
             self._current = song_path
             try:
-                complete = self._fetch(song_path)
+                self._fetch(song_path)
+            except LrclibUnavailable as e:
+                logging.warning(f"No answer from LRCLIB for the lyrics of {song_path}: {e}")
+                if attempts + 1 < MAX_ATTEMPTS:
+                    spawn_later(RETRY_SECONDS, self.queue_fetch, song_path, attempts + 1)
             except Exception as e:
-                # Deliberately broad: whatever a website answers for one song must
-                # not take the worker down and leave every later song without lyrics.
+                # Deliberately broad: whatever LRCLIB answers for one song must not
+                # take the worker down and leave every later song without lyrics.
                 logging.error(f"Error fetching lyrics of {song_path}: {e!r}")
-                complete = True
             finally:
                 self._current = None
-            if not complete and attempts + 1 < MAX_ATTEMPTS:
-                spawn_later(RETRY_SECONDS, self.queue_fetch, song_path, attempts + 1)
             sleep(0)
 
-    def _fetch(self, song_path: str) -> bool:
-        """Look up and save one song's lyrics. False when a website didn't answer."""
+    def _fetch(self, song_path: str) -> None:
+        """Look up and save one song's lyrics."""
         name = SongManager.filename_from_path(song_path, tidy=False)
         if not os.path.isfile(song_path) or not self._needs_fetch(song_path, name):
-            return True
+            return
         duration = get_media_duration(song_path)
-        found, complete = find_lyrics(name, duration, self._sources)
+        found = find_lyrics(name, duration, self._lrclib)
         if not os.path.isfile(song_path):
-            return True  # deleted or renamed meanwhile, so there is nothing to save them with
-        if found or complete:
-            self._save(
-                song_path,
-                {
-                    "version": FORMAT_VERSION,
-                    "searched_as": name,
-                    "song_duration": duration,
-                    "fetched_at": int(time.time()),
-                    "complete": complete,
-                    "results": [_as_saved(*fit) for fit in found[:MAX_KEPT_RESULTS]],
-                },
-            )
-        logging.info(f"Lyrics for '{name}': {summary(found, complete)}")
-        return complete
+            return  # deleted or renamed meanwhile, so there is nothing to save them with
+        self._save(
+            song_path,
+            {
+                "version": FORMAT_VERSION,
+                "searched_as": name,
+                "fetched_at": int(time.time()),
+                "results": [asdict(r) | asdict(m) for m, r in found[:MAX_KEPT_RESULTS]],
+            },
+        )
+        logging.info(f"Lyrics for '{name}': {summary(found)}")
+        if found:
+            self._events.emit("lyrics_found", song_path)
 
 
-def _as_saved(match: Match, result: LyricsResult) -> dict:
-    fields = asdict(result) | asdict(match)
-    del fields["artist_aliases"]
-    return fields
-
-
-def summary(found: list[_Fit], complete: bool) -> str:
+def summary(found: list[_Fit]) -> str:
     """One line on what was found, without the lyrics themselves."""
     if not found:
-        return "none found" if complete else "none yet, a website didn't answer"
+        return "none found"
     match, result = found[0]
     kind = "synced" if result.synced else "plain"
-    length = {FITS: "length fits"}.get(match.timing, f"length {match.timing}")
+    length = f"length {match.timing}"
     if match.length_difference is not None:
         length += f", {match.length_difference:g}s off"
     artist = "" if match.artist_confirmed else ", artist not confirmed"
-    return (
-        f"{kind} from {result.source}, {result.artist} - {result.title} "
-        f"({length}{artist}), {len(found) - 1} more"
-    )
+    return f"{kind}, {result.artist} - {result.title} ({length}{artist}), {len(found) - 1} more"

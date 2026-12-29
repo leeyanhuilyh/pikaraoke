@@ -5,7 +5,7 @@ Usage:
     uv run python scripts/check_lyrics.py songs.tsv
 
 A folder is searched for songs. A .tsv file has a name and a length in seconds
-on each line. --sources tries other websites than the app's default.
+on each line.
 """
 
 import argparse
@@ -13,9 +13,8 @@ import csv
 import os
 
 from pikaraoke.lib.ffmpeg import get_media_duration
+from pikaraoke.lib.lrclib import Lrclib
 from pikaraoke.lib.lyrics_manager import find_lyrics, summary
-from pikaraoke.lib.lyrics_sources import create_sources
-from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.song_manager import SongManager
 
 VIDEO_EXTENSIONS = (".mp4", ".webm", ".mkv", ".avi", ".mov")
@@ -27,7 +26,10 @@ def songs_in(path: str) -> list[tuple[str, float | None]]:
         with open(path, encoding="utf-8", newline="") as f:
             return [(name, float(length)) for name, length in csv.reader(f, delimiter="\t")]
     return [
-        (SongManager.filename_from_path(file, tidy=False), get_media_duration(os.path.join(d, file)))
+        (
+            SongManager.filename_from_path(file, tidy=False),
+            get_media_duration(os.path.join(d, file)),
+        )
         for d, _, files in os.walk(path)
         for file in sorted(files)
         if file.lower().endswith(VIDEO_EXTENSIONS)
@@ -37,16 +39,15 @@ def songs_in(path: str) -> list[tuple[str, float | None]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("songs", help="folder of songs, or a .tsv file of names and lengths")
-    parser.add_argument("--sources", default=PreferenceManager.DEFAULTS["lyrics_sources"])
     args = parser.parse_args()
 
-    sources = create_sources(args.sources)
+    lrclib = Lrclib()
     songs = songs_in(args.songs)
     hits = 0
     for name, length in songs:
-        found, complete = find_lyrics(name, length, sources)
+        found = find_lyrics(name, length, lrclib)
         hits += bool(found)
-        print(f"{name} ({length}s)\n    {summary(found, complete)}", flush=True)
+        print(f"{name} ({length}s)\n    {summary(found)}", flush=True)
     print(f"\nLyrics for {hits} of {len(songs)} songs")
 
 

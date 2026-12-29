@@ -11,13 +11,18 @@ import unicodedata
 from dataclasses import dataclass
 
 from pikaraoke.lib.chinese import to_simplified
-from pikaraoke.lib.metadata_parser import _CJK, remove_accents
+from pikaraoke.lib.metadata_parser import (
+    _CJK,
+    _KARAOKE_KEYWORDS_ALT,
+    regex_tidy,
+    remove_accents,
+)
 
 # How far a lyrics result's length may be from the song's for its line times to
 # fit. LRCLIB itself uses 2s; the third is for the rounding on either side.
 TIMING_TOLERANCE_SECONDS = 3
 
-MAX_QUERIES = 4
+MAX_QUERIES = 5
 
 # How a result's length compares to the song's, as saved with the lyrics.
 FITS = "fits"
@@ -26,6 +31,8 @@ UNKNOWN = "unknown"
 
 _CJK_RUN_RE = re.compile(rf"[{_CJK}]+")
 _NOT_CJK_RE = re.compile(rf"[^{_CJK}]+")
+# Mandarin labels put titles in these, which regex_tidy drops or runs into the artist.
+_TITLE_BRACKETS_RE = re.compile(r"[【「《『〈]([^】」》』〉]*)[】」》』〉]")
 _BRACKETED_RE = re.compile(r"[(\[【《「『〈<][^)\]】》」』〉>]*[)\]】》」』〉>]")
 
 # Everything that ends one phrase and starts the next: brackets of any kind,
@@ -37,9 +44,14 @@ _SEPARATOR_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Labels that say something about the video rather than name the song.
+# What separates the artist from the title once regex_tidy has been over a name.
+_SIDE_RE = re.compile(r"\s-+\s|\s*\|\s*")
+_CREDIT_RE = re.compile(r"(?<![a-z])(?:feat|ft|featuring)(?![a-z]).*$", re.IGNORECASE)
+
+# Labels that say something about the video rather than name the song, and that
+# regex_tidy leaves: the Chinese ones, and any that aren't at the end.
 _NOISE_RE = re.compile(
-    r"(?:官方|完整|歌[詞词]|正式|原|[現现][場场]|[純纯]享|[動动][態态]|劇情|剧情|高清|伴奏|KTV|live|mv)*版"
+    r"(?:官方|完整|歌[詞词]|正式|原|修[復复]|限定|特[別别]|[現现][場场]|[純纯]享|[動动][態态]|劇情|剧情|高清|伴奏|KTV|live|mv)+版"
     r"|官方|完整|高清|高[畫画][質质]|高音[質质]|[無无][損损]"
     r"|[動动][態态]歌[詞词]|歌[詞词]|(?:中文|[繁簡简][體体]?)?字幕|拼音"
     r"|電視劇|电视剧|[電电]影|(?:主[題题]|片[頭头尾]|插)曲"
@@ -50,6 +62,7 @@ _NOISE_RE = re.compile(
     r"|pinyin|eng(?:lish)?\s+subs?|m/?v|hd|hq|4k|\d{3,4}p)(?![a-z0-9])",
     re.IGNORECASE,
 )
+_KARAOKE_RE = re.compile(_KARAOKE_KEYWORDS_ALT, re.IGNORECASE)
 _COVER_RE = re.compile(r"翻唱|\bcover(?:ed)?\b", re.IGNORECASE)
 _ARTIST_SPLIT_RE = re.compile(r"[/,&;、+]|\b(?:feat|ft|featuring|and|with|x)\b\.?", re.IGNORECASE)
 
@@ -66,8 +79,6 @@ class LyricsResult:
     duration: float | None
     synced: str | None = None
     plain: str | None = None
-    # Other names the source has for the artist, compared but not saved.
-    artist_aliases: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,7 +94,8 @@ class Match:
 
 def _normalize(text: str) -> str:
     """Fold case, width, accents and traditional characters."""
-    return to_simplified(remove_accents(unicodedata.normalize("NFKC", text)).lower())
+    text = unicodedata.normalize("NFKC", text).replace("&", " and ")
+    return to_simplified(remove_accents(text).lower())
 
 
 def _squash(text: str) -> str:
@@ -101,35 +113,69 @@ def _is_cjk(text: str) -> bool:
     return bool(_CJK_RUN_RE.search(text))
 
 
+def _unlabel(text: str) -> str:
+    """The text without brackets, credits and labels, or "" if that is all it was."""
+    text = _CREDIT_RE.sub("", _BRACKETED_RE.sub(" ", text))
+    text = " ".join(_NOISE_RE.sub(" ", text).split())
+    return text if _squash(text) else ""
+
+
+def _split_phrases(name: str) -> list[tuple[str, str]]:
+    """(as written, without labels) for each phrase that is more than labels."""
+    phrases = []
+    for phrase in _SEPARATOR_RE.split(name):
+        cleaned = _unlabel(phrase)
+        if cleaned:
+            phrases.append((phrase.strip(), cleaned))
+    return phrases
+
+
+def _likely_queries(phrases: list[str]) -> list[str]:
+    """Artist and title as search terms, from phrases in the order they were written.
+
+    Translations are left out where there is a choice, as LRCLIB only returns
+    records that contain every word.
+    """
+    names = [" ".join(_NOT_CJK_RE.sub(" ", p).split()) or p for p in phrases]
+    cjk = [name for name in names if _is_cjk(name)]
+    return [
+        " ".join(names[:2]),
+        " ".join(cjk[:2]),
+        " ".join(names[1:3]) if len(names) > 2 else "",
+        # Alone, a name in Latin script is too common to find anything by.
+        cjk[-1] if cjk else "",
+    ]
+
+
 class SongName:
-    """A song's file name (without the YouTube ID), cut into phrases."""
+    """A song's file name (without the YouTube ID), cut into phrases.
+
+    The app's own clean-up, regex_tidy, says which phrases most likely are the
+    artist and title. The rest are kept to compare results with, as what it
+    drops can be the title of a Mandarin song or the artist of a karaoke one.
+    """
 
     def __init__(self, name: str) -> None:
         name = unicodedata.normalize("NFKC", name)
         self.is_cover = bool(_COVER_RE.search(name))
-        # (as written, without labels) for each phrase that is more than labels
-        self._phrases: list[tuple[str, str]] = []
-        for phrase in _SEPARATOR_RE.split(name):
-            cleaned = " ".join(_NOISE_RE.sub(" ", phrase).split())
-            if _squash(cleaned):
-                self._phrases.append((phrase.strip(), cleaned))
+        tidied = regex_tidy(_TITLE_BRACKETS_RE.sub(r" - \1 - ", name))
+        # Sides rather than phrases, so that "Lady Gaga, Bradley Cooper" is one artist.
+        self._sides = [side for side in map(_unlabel, _SIDE_RE.split(tidied)) if side]
+        self._phrases = _split_phrases(name)
+        known = {_squash(text) for phrase in self._phrases for text in phrase}
+        # Whole sides too, for the title with a comma in it.
+        self._phrases += [(side, side) for side in self._sides if _squash(side) not in known]
 
     def queries(self) -> list[str]:
-        """Search terms to try in order, the likeliest artist and title first.
-
-        Translations are left out of the first ones: LRCLIB only returns
-        records that contain every word.
-        """
-        cjk = [_NOT_CJK_RE.sub(" ", c).strip() for _, c in self._phrases if _is_cjk(c)]
-        latin = [c for _, c in self._phrases if not _is_cjk(c)]
-        if len(cjk) >= 2:
-            tries = [" ".join(cjk[:2]), " ".join(cjk[1:3])]
-        elif cjk and latin:
-            tries = [f"{cjk[0]} {latin[0]}", cjk[0], latin[0]]
-        else:
-            tries = [" ".join(cjk or latin[:2])]
-        tries += [to_simplified(t) for t in tries]
-        return [t for t in dict.fromkeys(tries) if t][:MAX_QUERIES]
+        """Search terms to try in order, the likeliest artist and title first."""
+        # A phrase with "karaoke" in it is mostly the publisher's name.
+        phrases = [c for raw, c in self._phrases if not _KARAOKE_RE.search(raw)]
+        tries = _likely_queries(phrases)
+        if len(self._sides) > 1 or not phrases:
+            tries = _likely_queries(self._sides) + tries
+        # LRCLIB takes the two ways of writing Chinese for different words.
+        both = [written for t in tries for written in (t, to_simplified(t))]
+        return [q for q in dict.fromkeys(both) if q][:MAX_QUERIES]
 
     def match(self, result: LyricsResult, duration: float | None) -> Match | None:
         """How `result` fits this song, or None when it is, or may be, another song.
@@ -179,11 +225,16 @@ class SongName:
         """True when a phrase besides the title could have been this artist, and isn't.
 
         Only phrases in the same script count, as "Jay Chou" says nothing
-        against 周杰倫. A cover names the singer rather than the artist.
+        against 周杰倫. A cover names its singer rather than the artist, and a
+        karaoke video its publisher.
         """
         if self.is_cover:
             return False
-        others = [c for i, (_, c) in enumerate(self._phrases) if i != title_at]
+        others = [
+            cleaned
+            for i, (raw, cleaned) in enumerate(self._phrases)
+            if i != title_at and not _KARAOKE_RE.search(raw)
+        ]
         if _is_cjk(artist):
             return any(_is_cjk(c) for c in others)
         return any(_CJK_RUN_RE.sub("", c).strip() for c in others)
@@ -191,9 +242,8 @@ class SongName:
 
 def _artist_names(result: LyricsResult) -> set[str]:
     names: set[str] = _by_script(result.artist)
-    for credit in (result.artist, *result.artist_aliases):
-        for name in _ARTIST_SPLIT_RE.split(credit):
-            names |= _by_script(name)
+    for name in _ARTIST_SPLIT_RE.split(result.artist):
+        names |= _by_script(name)
     # A single character is part of too many other names to identify anyone.
     return {n for n in names if len(n) >= 2}
 
