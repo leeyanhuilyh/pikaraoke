@@ -1,0 +1,144 @@
+[2026-12-29 15:27:37] INFO: PiKaraoke version: 1.23.0+yh.2
+[2026-12-29 15:27:38] INFO: No existing database found, scanning song directory
+[2026-12-29 15:27:38] INFO: Scan: found 3 song(s) on disk
+[2026-12-29 15:27:39] INFO: Scan: added 3 song(s)
+[2026-12-29 15:27:39] INFO: Library updated: 3 added
+[2026-12-29 15:27:39] INFO: Scan complete: ScanResult(added=3, moved=0, deleted=0, circuit_tripped=False)
+[2026-12-29 15:27:39] INFO: No admin password set: everyone on the network can control playback and shut down the system. Set one on the info page.
+[2026-12-29 15:27:39] INFO: Connect the player host to: http://10.1.0.12:5577/splash
+[2026-12-29 15:27:39] INFO: Skipping yt-dlp upgrade: it is bundled with this build
+[2026-12-29 15:28:06] INFO: Splash screen registered: W1Nhn6CdUXLz6w2GAAAB
+[2026-12-29 15:28:06] INFO: Master splash screens assigned: W1Nhn6CdUXLz6w2GAAAB
+[2026-12-29 15:28:07] INFO: Test added to the queue: Nobody - Made Up Song
+[2026-12-29 15:28:07] INFO: Benchmarking vocal separation on generated audio
+[2026-12-29 15:28:09] INFO: Popped song from queue: Nobody - Made Up Song
+[2026-12-29 15:28:26] INFO: Vocal separation benchmark: 3.82x playback speed on the cpu with 2 threads, 4.7s to a head start
+[2026-12-29 15:28:26] INFO: Separating vocals: D:\a\_temp\songs\Nobody - Made Up Song---abcdefghijk.mp4
+[2026-12-29 15:28:30] INFO: Starting before vocals off is ready: D:\a\_temp\songs\Nobody - Made Up Song---abcdefghijk.mp4
+[2026-12-29 15:28:30] INFO: Playing file: D:\a\_temp\songs\Nobody - Made Up Song---abcdefghijk.mp4 for user: Test, transposed 0 semitones
+[2026-12-29 15:28:30] INFO: Pitch pre-render: base=0, window=±6, vocals-off=yes
+[2026-12-29 15:28:30] INFO: Rendering 0:on (on-demand)
+[2026-12-29 15:28:30] INFO: Rendition 0:on ready after 0.1s
+[2026-12-29 15:28:30] INFO: Pitch pre-render: pacing window ['0:on', '0:off', '-1:on', '1:on', '-1:off', '1:off', '-2:on', '2:on', '-2:off', '2:off', '-3:on', '3:on', '-3:off', '3:off', '-4:on', '4:on', '-4:off', '4:off', '-5:on', '5:on', '-5:off', '5:off', '-6:on', '6:on', '-6:off', '6:off']
+[2026-12-29 15:28:30] INFO: Rendering 0:off (background)
+[2026-12-29 15:28:30] INFO: Song starting: Nobody - Made Up Song
+[2026-12-29 15:28:31] INFO: Rendering -1:on (background)
+[2026-12-29 15:28:32] INFO: Rendering 1:on (background)
+[2026-12-29 15:28:33] INFO: Rendering -2:on (background)
+[2026-12-29 15:28:33] INFO: Rendering 2:on (background)
+[2026-12-29 15:28:35] INFO: Rendering -3:on (background)
+[2026-12-29 15:28:36] INFO: Rendering 3:on (background)
+[2026-12-29 15:28:37] INFO: Rendering -4:on (background)
+[2026-12-29 15:28:38] INFO: Rendering 4:on (background)
+[2026-12-29 15:28:39] INFO: Rendering -5:on (background)
+[2026-12-29 15:28:40] INFO: Rendering 5:on (background)
+[2026-12-29 15:28:41] INFO: Rendering -6:on (background)
+[2026-12-29 15:28:41] INFO: Rendering 6:on (background)
+[2026-12-29 15:28:42] INFO: Rendition 0:on finished rendering (full song): 0.3s running, 12.0s elapsed
+[2026-12-29 15:28:58] INFO: Rendition -2:on finished rendering (full song): 1.7s running, 25.2s elapsed
+[2026-12-29 15:29:01] INFO: Rendition -5:on finished rendering (full song): 1.3s running, 21.9s elapsed
+[2026-12-29 15:29:03] INFO: Vocal separation complete: D:\a\_temp\songs\Nobody - Made Up Song---abcdefghijk.mp4
+[2026-12-29 15:29:03] INFO: Rendering -1:off (background)
+[2026-12-29 15:29:03] INFO: Rendition 0:off finished rendering (full song): 32.7s running, 32.7s elapsed
+[2026-12-29 15:29:03] INFO: Rendering 1:off (background)
+[2026-12-29 15:29:04] INFO: Rendering -2:off (background)
+[2026-12-29 15:29:04] INFO: Rendering 2:off (background)
+[2026-12-29 15:29:05] INFO: Rendering -3:off (background)
+[2026-12-29 15:29:05] INFO: Rendering 3:off (background)
+[2026-12-29 15:29:06] INFO: Rendering -4:off (background)
+[2026-12-29 15:29:06] INFO: Rendering 4:off (background)
+[2026-12-29 15:29:07] INFO: Rendering -5:off (background)
+[2026-12-29 15:29:07] INFO: Rendering 5:off (background)
+[2026-12-29 15:29:08] INFO: Rendering -6:off (background)
+[2026-12-29 15:29:08] INFO: Rendering 6:off (background)
+[2026-12-29 15:29:09] INFO: Rendition -1:off finished rendering (full song): 0.7s running, 6.5s elapsed
+[2026-12-29 15:29:10] INFO: Rendition -1:on finished rendering (full song): 2.3s running, 39.2s elapsed
+[2026-12-29 15:29:10] INFO: Rendition 1:off finished rendering (full song): 0.7s running, 7.0s elapsed
+[2026-12-29 15:29:11] INFO: Rendition 2:on finished rendering (full song): 1.8s running, 37.4s elapsed
+[2026-12-29 15:29:11] INFO: Rendition -2:off finished rendering (full song): 0.7s running, 7.6s elapsed
+[2026-12-29 15:29:12] INFO: Rendition 2:off finished rendering (full song): 0.7s running, 7.6s elapsed
+[2026-12-29 15:29:12] INFO: Rendition -3:on finished rendering (full song): 1.4s running, 37.3s elapsed
+[2026-12-29 15:29:13] INFO: Rendition 1:on finished rendering (full song): 1.7s running, 41.3s elapsed
+[2026-12-29 15:29:13] INFO: Rendition -3:off finished rendering (full song): 0.7s running, 8.6s elapsed
+[2026-12-29 15:29:14] INFO: Rendition 3:off finished rendering (full song): 0.7s running, 8.6s elapsed
+[2026-12-29 15:29:14] INFO: Rendition -4:on finished rendering (full song): 1.2s running, 37.3s elapsed
+[2026-12-29 15:29:15] INFO: Rendition -4:off finished rendering (full song): 0.7s running, 9.1s elapsed
+[2026-12-29 15:29:15] INFO: Rendition 4:off finished rendering (full song): 0.7s running, 9.2s elapsed
+[2026-12-29 15:29:16] INFO: Rendition 3:on finished rendering (full song): 2.0s running, 40.2s elapsed
+[2026-12-29 15:29:17] INFO: Rendition -5:off finished rendering (full song): 0.9s running, 9.8s elapsed
+[2026-12-29 15:29:17] INFO: Rendition 5:off finished rendering (full song): 0.9s running, 9.8s elapsed
+[2026-12-29 15:29:18] INFO: Rendition -6:on finished rendering (full song): 1.4s running, 37.1s elapsed
+[2026-12-29 15:29:18] INFO: Rendition -6:off finished rendering (full song): 0.8s running, 10.2s elapsed
+[2026-12-29 15:29:19] INFO: Rendition 4:on finished rendering (full song): 1.7s running, 41.0s elapsed
+[2026-12-29 15:29:19] INFO: Rendition 6:off finished rendering (full song): 0.9s running, 10.8s elapsed
+[2026-12-29 15:29:28] INFO: Rendition 5:on finished rendering (full song): 1.2s running, 47.6s elapsed
+[2026-12-29 15:29:28] INFO: Rendition 6:on finished rendering (full song): 1.2s running, 47.1s elapsed
+[2026-12-29 15:29:46] INFO: Skip: Nobody - Made Up Song
+[2026-12-29 15:29:46] INFO: Song ending: Nobody - Made Up Song
+[2026-12-29 15:29:46] INFO: Reason: skip
+[2026-12-29 15:29:50] INFO: Test added to the queue: Subtitles
+[2026-12-29 15:29:50] INFO: Separating vocals: D:\a\_temp\songs\Subtitles---ccccccccccc.mp4
+[2026-12-29 15:29:51] INFO: Lyrics for 'Subtitles': none found
+[2026-12-29 15:29:53] INFO: Popped song from queue: Subtitles
+[2026-12-29 15:29:58] INFO: Playing file: D:\a\_temp\songs\Subtitles---ccccccccccc.mp4 for user: Test, transposed 0 semitones
+[2026-12-29 15:29:59] INFO: Pitch pre-render: base=0, window=±6, vocals-off=yes
+[2026-12-29 15:29:59] INFO: Rendering 0:on (on-demand)
+[2026-12-29 15:29:59] INFO: Rendition 0:on ready after 0.2s
+[2026-12-29 15:29:59] INFO: Pitch pre-render: pacing window ['0:on', '0:off', '-1:on', '1:on', '-1:off', '1:off', '-2:on', '2:on', '-2:off', '2:off', '-3:on', '3:on', '-3:off', '3:off', '-4:on', '4:on', '-4:off', '4:off', '-5:on', '5:on', '-5:off', '5:off', '-6:on', '6:on', '-6:off', '6:off']
+[2026-12-29 15:29:59] INFO: Rendering 0:off (background)
+[2026-12-29 15:29:59] INFO: Song starting: Subtitles
+[2026-12-29 15:30:00] INFO: Rendering -1:on (background)
+[2026-12-29 15:30:01] INFO: Rendering 1:on (background)
+[2026-12-29 15:30:01] INFO: Rendering -2:on (background)
+[2026-12-29 15:30:02] INFO: Rendering 2:on (background)
+[2026-12-29 15:30:02] INFO: Rendering -3:on (background)
+[2026-12-29 15:30:03] INFO: Rendering 3:on (background)
+[2026-12-29 15:30:04] INFO: Rendering -4:on (background)
+[2026-12-29 15:30:05] INFO: Rendering 4:on (background)
+[2026-12-29 15:30:05] INFO: Rendering -5:on (background)
+[2026-12-29 15:30:06] INFO: Rendering 5:on (background)
+[2026-12-29 15:30:08] INFO: Rendering -6:on (background)
+[2026-12-29 15:30:08] INFO: Rendering 6:on (background)
+[2026-12-29 15:30:18] INFO: Rendition -6:on finished rendering (full song): 1.0s running, 10.0s elapsed
+[2026-12-29 15:30:22] INFO: Rendition -2:on finished rendering (full song): 1.4s running, 20.9s elapsed
+[2026-12-29 15:30:24] INFO: Rendition 1:on finished rendering (full song): 1.4s running, 23.5s elapsed
+[2026-12-29 15:30:26] INFO: Vocal separation complete: D:\a\_temp\songs\Subtitles---ccccccccccc.mp4
+[2026-12-29 15:30:26] INFO: Rendering -1:off (background)
+[2026-12-29 15:30:26] INFO: Rendition 0:off finished rendering (full song): 27.3s running, 27.3s elapsed
+[2026-12-29 15:30:27] INFO: Rendering 1:off (background)
+[2026-12-29 15:30:27] INFO: Rendering -2:off (background)
+[2026-12-29 15:30:28] INFO: Rendering 2:off (background)
+[2026-12-29 15:30:28] INFO: Rendering -3:off (background)
+[2026-12-29 15:30:29] INFO: Rendering 3:off (background)
+[2026-12-29 15:30:29] INFO: Rendering -4:off (background)
+[2026-12-29 15:30:30] INFO: Rendering 4:off (background)
+[2026-12-29 15:30:30] INFO: Rendering -5:off (background)
+[2026-12-29 15:30:31] INFO: Rendering 5:off (background)
+[2026-12-29 15:30:32] INFO: Rendering -6:off (background)
+[2026-12-29 15:30:32] INFO: Rendering 6:off (background)
+[2026-12-29 15:30:33] INFO: Rendition 6:on finished rendering (full song): 1.3s running, 24.5s elapsed
+[2026-12-29 15:30:34] INFO: Rendition 0:on finished rendering (full song): 0.3s running, 35.0s elapsed
+[2026-12-29 15:30:35] INFO: Rendition -1:off finished rendering (full song): 0.7s running, 8.2s elapsed
+[2026-12-29 15:30:35] INFO: Rendition 1:off finished rendering (full song): 0.7s running, 8.2s elapsed
+[2026-12-29 15:30:36] INFO: Rendition 5:on finished rendering (full song): 1.3s running, 29.8s elapsed
+[2026-12-29 15:30:37] INFO: Rendition -1:on finished rendering (full song): 1.8s running, 37.1s elapsed
+[2026-12-29 15:30:37] INFO: Rendition 2:off finished rendering (full song): 0.7s running, 9.3s elapsed
+[2026-12-29 15:30:38] INFO: Rendition -3:on finished rendering (full song): 1.3s running, 35.5s elapsed
+[2026-12-29 15:30:38] INFO: Rendition 3:off finished rendering (full song): 0.7s running, 9.3s elapsed
+[2026-12-29 15:30:39] INFO: Rendition -4:on finished rendering (full song): 1.4s running, 34.6s elapsed
+[2026-12-29 15:30:39] INFO: Rendition -4:off finished rendering (full song): 0.7s running, 9.8s elapsed
+[2026-12-29 15:30:40] INFO: Rendition 2:on finished rendering (full song): 1.3s running, 38.1s elapsed
+[2026-12-29 15:30:40] INFO: Rendition -2:off finished rendering (full song): 0.7s running, 13.0s elapsed
+[2026-12-29 15:30:41] INFO: Rendition -3:off finished rendering (full song): 0.7s running, 12.4s elapsed
+[2026-12-29 15:30:41] INFO: Rendition 4:off finished rendering (full song): 0.7s running, 11.4s elapsed
+[2026-12-29 15:30:42] INFO: Rendition 3:on finished rendering (full song): 2.4s running, 38.9s elapsed
+[2026-12-29 15:30:42] INFO: Rendition 4:on finished rendering (full song): 1.2s running, 37.5s elapsed
+[2026-12-29 15:30:43] INFO: Rendition -5:off finished rendering (full song): 0.8s running, 12.5s elapsed
+[2026-12-29 15:30:43] INFO: Rendition 5:off finished rendering (full song): 0.7s running, 12.4s elapsed
+[2026-12-29 15:30:44] INFO: Rendition -6:off finished rendering (full song): 0.7s running, 12.3s elapsed
+[2026-12-29 15:30:45] INFO: Rendition 6:off finished rendering (full song): 0.7s running, 12.7s elapsed
+[2026-12-29 15:30:46] INFO: Splash screen disconnected: W1Nhn6CdUXLz6w2GAAAB
+[2026-12-29 15:30:46] INFO: Master splash disconnected, electing new master
+[2026-12-29 15:30:46] INFO: T added to the queue: Adele - Rolling in the Deep (Official Music Video)
+[2026-12-29 15:30:46] INFO: Separating vocals: D:\a\_temp\songs\Adele - Rolling in the Deep (Official Music Video)---bbbbbbbbbbb.mp4
+[2026-12-29 15:30:46] INFO: Lyrics for 'Adele - Rolling in the Deep (Official Music Video)': synced, Adele - Rolling in the Deep (length differs, 10s off), 17 more
