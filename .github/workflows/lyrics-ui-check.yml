@@ -5,6 +5,16 @@ on:
 permissions:
   contents: write
 jobs:
+  songs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v9.0.0
+    - run: uv run --no-group vocal-separation python scripts/live_check.py
+      env:
+        PYTHONPATH: .
+        PYTHONIOENCODING: utf-8
   ui:
     runs-on: windows-latest
     timeout-minutes: 25

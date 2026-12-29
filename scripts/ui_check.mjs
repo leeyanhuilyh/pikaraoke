@@ -61,7 +61,7 @@ console.log("after skip: mode", await page.evaluate(() => document.getElementByI
 // The same lyrics as an .ass file, through the subtitle engine the app already has
 await enqueue("Subtitles---ccccccccccc.mp4");
 for (let i = 0; i < 60; i++) { if ((await np()).now_playing?.includes("Subtitles")) break; await sleep(1000); }
-await until(1); await until(16); await page.screenshot({ path: `${out}/ass.png` }); await press("off"); await until(32); for (let i = 0; i < 2; i++) await load("same lyrics as .ass", 3200);
+await until(1); await until(16); await page.screenshot({ path: `${out}/ass.png` }); await until(32); for (let i = 0; i < 2; i++) await load("same lyrics as .ass", 3200);
 await page.setViewportSize({ width: 1920, height: 1080 }); await sleep(500);
 console.log("errors:", errors.length ? errors.slice(0, 10) : "none");
 await browser.close();
