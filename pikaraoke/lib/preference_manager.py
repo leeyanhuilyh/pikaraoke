@@ -55,6 +55,9 @@ class PreferenceManager:
         # a head start, so vocals can be off from the start). On in the standalone
         # build, which always has what separation needs and runs on laptops.
         "vocal_separation": "background" if is_frozen() else "off",
+        # Websites lyrics are fetched from, in the order they are asked: "lrclib",
+        # "netease" (unofficial, so the first to drop if it causes trouble), or "off".
+        "lyrics_sources": "lrclib,netease",
         "browse_results_per_page": 100,
         "low_score_phrases": "",
         "mid_score_phrases": "",

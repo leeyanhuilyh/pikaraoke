@@ -86,7 +86,7 @@ def stems_dir(songs_dir: str) -> str:
     return os.path.join(songs_dir, STEMS_DIR_NAME)
 
 
-def _cache_key(songs_dir: str, song_path: str) -> str:
+def cache_key(songs_dir: str, song_path: str) -> str:
     """Stable identity for a song's cache entry.
 
     Keyed on the YouTube ID where there is one, so renaming a downloaded song
@@ -182,7 +182,7 @@ class VocalSeparator:
 
     def _path(self, song_path: str, suffix: str) -> str:
         return os.path.join(
-            stems_dir(self._songs_dir), _cache_key(self._songs_dir, song_path) + suffix
+            stems_dir(self._songs_dir), cache_key(self._songs_dir, song_path) + suffix
         )
 
     def cached_track(self, song_path: str) -> str | None:

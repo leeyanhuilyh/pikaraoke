@@ -31,6 +31,7 @@ from pikaraoke.lib.get_platform import (
 from pikaraoke.lib.karaoke_database import KaraokeDatabase
 from pikaraoke.lib.keep_awake import KeepAwake
 from pikaraoke.lib.library_scanner import LibraryScanner, ScanResult
+from pikaraoke.lib.lyrics_manager import LyricsManager
 from pikaraoke.lib.network import get_ip
 from pikaraoke.lib.play_history_manager import PlayHistoryManager
 from pikaraoke.lib.playback_controller import PlaybackController
@@ -267,6 +268,8 @@ class Karaoke:
             songs_dir=self.download_path,
         )
         self.vocal_separator.start()
+        self.lyrics = LyricsManager(preferences=self.preferences, songs_dir=self.download_path)
+        self.lyrics.start()
         self.song_manager = SongManager(
             self.download_path,
             db=self.db,
@@ -274,6 +277,7 @@ class Karaoke:
             # Preference attributes are set on self by PreferenceManager.load().
             get_title_tidy=lambda: self.enable_title_tidy,  # pylint: disable=no-member
             vocal_separator=self.vocal_separator,
+            lyrics=self.lyrics,
         )
         self._scanner = LibraryScanner(self.db)
         self._sync_lock = threading.Lock()
@@ -317,6 +321,9 @@ class Karaoke:
         self.events.on("skip_requested", lambda: self.playback_controller.skip(False))
         self.events.on("song_downloaded", self.register_downloaded_song)
         self.events.on("song_enqueued", self.separate_queued_song)
+        # Queued as well as downloaded, for songs that were already in the library.
+        self.events.on("song_downloaded", lambda song_path, _: self.lyrics.queue_fetch(song_path))
+        self.events.on("song_enqueued", self.lyrics.queue_fetch)
         # A song separated in the background may already be playing, and this
         # is what turns its vocals button on.
         self.events.on("vocals_separated", lambda *_: self.update_now_playing_socket())
