@@ -7,13 +7,15 @@ import threading
 import time
 
 import flask_babel
-from flask import Response, flash, jsonify, redirect, session, url_for
+from flask import Response, flash, jsonify, redirect, send_file, session, url_for
 from flask_smorest import Blueprint
+from gevent import get_hub
 from marshmallow import Schema, fields
 
 from pikaraoke.karaoke import Karaoke
 from pikaraoke.lib.auth import answers_json, public
 from pikaraoke.lib.current_app import get_admin_auth, get_karaoke_instance
+from pikaraoke.lib.run_log import logs_dir, zip_logs
 from pikaraoke.lib.youtube_dl import get_youtubedl_version, upgrade_youtubedl
 
 _ = flask_babel.gettext
@@ -83,6 +85,23 @@ def sync_library():
     if started:
         return jsonify({"status": "started"})
     return jsonify({"status": "already_syncing"})
+
+
+@admin_bp.route("/logs")
+def download_logs():
+    """Download every saved log as one zip.
+
+    All of them, because after a crash or a freeze the log that matters is the
+    previous run's.
+    """
+    # Zipping full logs takes seconds on a slow laptop, which on the main thread
+    # would hold up the song that is playing.
+    archive = get_hub().threadpool.apply(zip_logs, (logs_dir(),))
+    return send_file(
+        archive,
+        as_attachment=True,
+        download_name=f"pikaraoke-logs-{time.strftime('%Y%m%d-%H%M%S')}.zip",
+    )
 
 
 @admin_bp.route("/separation_profile")

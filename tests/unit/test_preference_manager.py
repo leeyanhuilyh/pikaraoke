@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 
@@ -716,3 +717,16 @@ def test_reset_all_preserves_other_sections(temp_config_file):
 
     # Admin section should survive the reset
     assert prefs.get("db_path", section="ADMIN") == "/data/db.sqlite"
+
+
+def test_secrets_stay_out_of_the_log(temp_config_file, caplog):
+    """The log file can be downloaded, so it must not hold the password hash."""
+    prefs = PreferenceManager(temp_config_file)
+
+    with caplog.at_level(logging.DEBUG):
+        prefs.set("password_hash", "0a1b2c", section="SECRETS")
+        prefs.set("volume", "0.5")
+
+    assert "password_hash" in caplog.text
+    assert "0a1b2c" not in caplog.text
+    assert "volume >> to 0.5" in caplog.text

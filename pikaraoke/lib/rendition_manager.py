@@ -186,7 +186,10 @@ def _wait_until_ready(
                 # process on purpose (e.g. a restart superseded it), not a
                 # real failure - don't log it as one.
                 if not stop_event.is_set():
-                    logging.error(f"FFmpeg exited with code {exit_code} rendering {marker}")
+                    errors = proc.stderr.read().decode("utf-8", "ignore").strip()
+                    logging.error(
+                        f"FFmpeg exited with code {exit_code} rendering {marker}: {errors}"
+                    )
                 return False
             return os.path.exists(playlist_path)
         if os.path.exists(playlist_path):

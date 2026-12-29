@@ -86,7 +86,7 @@ PRs must include a test plan: a minimal checklist targeting only the changes mad
 
 ## Features to add (leeyanhuilyh fork)
 
-Refer to .claude/requirements.md for the features to be added by leeyanhuilyh. That document will contain features planned, user stories, requirements, and stage of implementation for each feature. To update progress of requirements, please update the section of Stage of Implementation, then update .claude/progress.md, which contains a more detailed progress writeup of the requirement. Upon the merge of a PR, please update these documents with their progress.
+Refer to .claude/requirements.md for the features to be added by leeyanhuilyh. That document will contain features planned, user stories, requirements, and stage of implementation for each feature. Every new feature must be added to it, including one asked for without being planned there first: the PR that builds the feature adds its section to requirements.md and its paragraph to progress.md. To update progress of requirements, please update the section of Stage of Implementation, then update .claude/progress.md, which contains a more detailed progress writeup of the requirement. Upon the merge of a PR, please update these documents with their progress.
 
 When updating the progress for each feature, keep the write-up concise, it should only be at max 1 paragraph.
 

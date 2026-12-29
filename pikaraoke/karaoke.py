@@ -63,6 +63,10 @@ BENCHMARK_URL = f"https://www.youtube.com/watch?v={BENCHMARK_VIDEO_ID}"
 BENCHMARK_DOWNLOAD_TIMEOUT_SECONDS = 600
 
 
+# Can hold a login, so their values stay out of the log.
+PRIVATE_SETTINGS = ("youtubedl_proxy", "additional_ytdl_args")
+
+
 class SongInUseError(Exception):
     """Raised when a rename targets the file playback has claimed."""
 
@@ -211,12 +215,6 @@ class Karaoke:
             preferred_language: Language code for UI (e.g., 'en', 'de_DE').
             enable_folder_browsing: Offer a Folders view on the Songs page.
         """
-        logging.basicConfig(
-            format="[%(asctime)s] %(levelname)s: %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-            level=int(log_level),
-        )
-
         # Initialize event system and preferences (foundation for all components)
         self.events = EventSystem()
         self.preferences = PreferenceManager(config_file_path, target=self)
@@ -497,6 +495,8 @@ class Karaoke:
         """Log all current settings at debug level."""
         output = ""
         for key, value in sorted(vars(self).items()):
+            if key in PRIVATE_SETTINGS and value:
+                value = "(hidden)"
             output += f"  {key}: {value}\n"
         logging.debug("\n\n" + output)
 

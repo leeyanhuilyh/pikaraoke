@@ -14,6 +14,7 @@ from pikaraoke.lib.youtube_dl import (
     SIZE_PREFIX,
     _serves_bytes,
     build_ytdl_download_command,
+    get_search_results,
     get_stream_url,
     get_youtube_id_from_url,
     get_youtubedl_version,
@@ -486,3 +487,16 @@ class TestUpgradeYoutubedl:
             result = upgrade_youtubedl()
             assert result == "2024.01.01"
             mock_version.assert_called_once_with()
+
+
+class TestSearchErrors:
+    def test_yt_dlps_reason_reaches_stderr(self, capsys):
+        """The log file copies sys.stderr, so a failed search is explained there."""
+        failed = subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"ERROR: no network\n")
+        with (
+            patch("subprocess.run", return_value=failed),
+            pytest.raises(subprocess.CalledProcessError),
+        ):
+            get_search_results("a song")
+
+        assert "ERROR: no network" in capsys.readouterr().err

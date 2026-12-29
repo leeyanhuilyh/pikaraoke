@@ -1,6 +1,8 @@
 """Tests for admin authentication routes."""
 
 import datetime
+import io
+import zipfile
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -148,3 +150,28 @@ class TestSeparationBenchmark:
     def test_admins_only(self, client, karaoke):
         assert client.post("/benchmark").status_code == 403
         karaoke.run_benchmark.assert_not_called()
+
+
+class TestDownloadLogs:
+    @pytest.fixture(autouse=True)
+    def logs(self, tmp_path):
+        folder = tmp_path / "logs"
+        folder.mkdir()
+        (folder / "pikaraoke-20261229-200000-1-1.log").write_text("a crash")
+        with patch("pikaraoke.routes.admin.logs_dir", return_value=folder):
+            yield
+
+    def test_sends_the_saved_logs_as_a_zip(self, client):
+        _login(client)
+
+        response = client.get("/logs")
+
+        assert "attachment" in response.headers["Content-Disposition"]
+        with zipfile.ZipFile(io.BytesIO(response.data)) as zipped:
+            assert zipped.read("pikaraoke-20261229-200000-1-1.log") == b"a crash"
+
+    def test_admins_only(self, client):
+        response = client.get("/logs")
+
+        assert response.status_code == 302
+        assert b"a crash" not in response.data

@@ -1,5 +1,6 @@
 """Unit tests for download_manager module."""
 
+import logging
 from time import monotonic
 from unittest.mock import MagicMock, patch
 
@@ -208,6 +209,29 @@ class TestDownloadManagerExecuteDownload:
         # its row rewrite off the id, so both halves of the payload matter.
         assert downloaded == [("/songs/Artist - Song---dQw4w9WgXcQ.mp4", "dQw4w9WgXcQ")]
         assert any("Downloaded" in n for n in notifications)
+
+    @patch("flask_babel._", side_effect=lambda x: x)
+    def test_logins_stay_out_of_the_log(
+        self, mock_gettext, events, preferences, song_manager, queue_manager, caplog
+    ):
+        """The log file can be downloaded, and the proxy and extra arguments can hold logins."""
+        manager = DownloadManager(
+            events=events,
+            preferences=preferences,
+            song_manager=song_manager,
+            queue_manager=queue_manager,
+            download_path="/songs",
+            youtubedl_proxy="http://yan:proxypass@proxy:8080",
+            additional_ytdl_args="--password sitepass",
+        )
+        with patch.object(manager, "_run_ytdl", return_value=(1, "")) as run:
+            with caplog.at_level(logging.DEBUG):
+                manager._execute_download(make_request())
+
+        assert "sitepass" in run.call_args.args[0]
+        assert "yt-dlp command: " in caplog.text
+        assert "proxypass" not in caplog.text
+        assert "sitepass" not in caplog.text
 
     @patch("flask_babel._", side_effect=lambda x: x)
     @patch("subprocess.Popen")

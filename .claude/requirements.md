@@ -103,3 +103,24 @@ Note: through testing, the non-vocal track obtained after vocal separation can b
 - [ ] Functional Testing
 - [ ] Optimisation
 - [X] Implemented
+
+### Saved logs
+
+#### User story
+
+- User should be able to see what the app logged after it froze or crashed, without copying text from the console window
+- User should be able to send the logs to someone who can look into the problem
+
+#### Functional requirements
+
+- Each start of the app should save what it logs to a new file in a logs folder, up to the moment the app stops, even if it crashes
+- Old logs should be deleted automatically so that they don't fill up an old laptop: the newest 10 files are kept, of up to 5MB each
+- Host should be able to download the logs from the Info page
+- Logs should not contain passwords
+
+#### Stage of Implementation
+
+- [ ] POC
+- [ ] Functional Testing
+- [ ] Optimisation
+- [X] Implemented

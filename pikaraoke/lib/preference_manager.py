@@ -135,7 +135,9 @@ class PreferenceManager:
 
         Returns (success, message) tuple.
         """
-        logging.debug(f"Changing preference [{section}] << {preference} >> to {val}")
+        # Other sections hold secrets: the admin password's hash and the session key
+        shown = val if section == "USERPREFERENCES" else "(hidden)"
+        logging.debug(f"Changing preference [{section}] << {preference} >> to {shown}")
         try:
             # Read existing config to preserve other preferences
             self._config_obj.read(self.config_file_path, encoding="utf-8")
