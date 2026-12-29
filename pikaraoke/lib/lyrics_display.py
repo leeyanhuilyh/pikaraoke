@@ -3,7 +3,7 @@
 from typing import Any
 
 from pikaraoke.lib.events import EventSystem
-from pikaraoke.lib.lrc import karaoke_lines
+from pikaraoke.lib.lrc import credit_lines, karaoke_lines
 from pikaraoke.lib.lyrics_manager import LyricsManager
 from pikaraoke.lib.lyrics_matcher import FITS
 from pikaraoke.lib.playback_controller import PlaybackController
@@ -75,9 +75,11 @@ class LyricsDisplay:
         lyrics = self._lyrics.get(song_path) if song_path else None
         if not lyrics:
             return {"lines": [], "plain": []}
+        lines = karaoke_lines(lyrics["synced"] or "")
+        plain = lyrics["plain"].splitlines()
         return {
-            "lines": karaoke_lines(lyrics["synced"] or ""),
-            "plain": lyrics["plain"].splitlines(),
+            "lines": lines[credit_lines([line["text"] for line in lines]) :],
+            "plain": plain[credit_lines(plain) :],
         }
 
     def set_mode(self, mode: str) -> None:

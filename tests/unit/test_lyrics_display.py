@@ -105,6 +105,17 @@ def test_tells_the_screens_only_about_the_current_song(display, events):
     assert len(updates) == 3
 
 
+def test_content_leaves_out_the_credits(display, lyrics):
+    credited = {
+        "synced": "[00:00.00]某人 - 歌\n[00:01.00]作詞：某人\n[00:02.00]编曲 : 别人\n[00:20.00]第一行",
+        "plain": "作词: 某人\n\n他说：第一行",
+    }
+    lyrics.get.return_value = LYRICS | credited
+    content = display.content()
+    assert [line["text"] for line in content["lines"]] == ["第一行"]
+    assert content["plain"] == ["", "他说：第一行"]
+
+
 def test_content(display):
     content = display.content()
     assert [line["text"] for line in content["lines"]] == ["one", "two"]
