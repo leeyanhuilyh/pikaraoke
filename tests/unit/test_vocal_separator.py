@@ -62,6 +62,7 @@ def write_cache(
     song_path: str,
     fingerprint: dict | None = None,
     suffix: str = ".no_vocals.flac",
+    span: list[float] | None = None,
 ) -> str:
     """Place a cached track and its fingerprint as a real separation would."""
     stat = os.stat(song_path)
@@ -76,7 +77,17 @@ def write_cache(
             fingerprint or {"size": stat.st_size, "mtime": int(stat.st_mtime)},
             f,
         )
+    if span:
+        write_span(separator, f"{json.dumps(span)}\n")
     return track
+
+
+def write_span(separator: VocalSeparator, text: str) -> None:
+    """What the separator writes about where the singing is, a line per model chunk."""
+    with open(
+        os.path.join(stems_dir(separator._songs_dir), "dQw4w9WgXcQ.span"), "w", encoding="utf-8"
+    ) as f:
+        f.write(text)
 
 
 class TestMode:
@@ -143,9 +154,17 @@ def partial_path(separator: VocalSeparator) -> str:
 class TestQueueSeparation:
     def test_skips_an_already_cached_song(self, separator, songs_dir):
         song = make_song(songs_dir)
-        write_cache(separator, song)
+        write_cache(separator, song, span=[10, 200])
         separator.queue_separation(song)
         assert separator._pending == []
+
+    @pytest.mark.parametrize("suffix, queued", [(".no_vocals.flac", 1), (".no_vocals.mp3", 0)])
+    def test_queues_a_cached_song_to_find_its_singing(self, separator, songs_dir, suffix, queued):
+        """Separated before spans were kept. An mp3 track is out of step with its song."""
+        song = make_song(songs_dir)
+        write_cache(separator, song, suffix=suffix)
+        separator.queue_separation(song)
+        assert len(separator._pending) == queued
 
     def test_queues_an_unseparated_song(self, separator, songs_dir):
         song = make_song(songs_dir)
@@ -231,6 +250,47 @@ def write_partial(separator: VocalSeparator, seconds: float) -> None:
         f.write(b"\0" * int(PCM_BYTES_PER_SECOND * seconds))
 
 
+class TestVocalSpan:
+    @pytest.fixture
+    def song(self, separator, songs_dir):
+        os.makedirs(stems_dir(songs_dir))
+        return make_song(songs_dir)
+
+    def test_unknown_until_there_is_singing(self, separator, song):
+        assert separator.vocal_span(song) == (None, None)
+        write_span(separator, "null\nnull\n")
+        assert separator.vocal_span(song) == (None, None)
+
+    def test_the_start_is_known_before_the_end(self, separator, song):
+        write_span(separator, "null\n[12.5, 17.0]\n[12.5, 2")
+        assert separator.vocal_span(song) == (12.5, None)
+
+    def test_both_once_separated(self, separator, song):
+        write_cache(separator, song, span=[12.5, 201.0])
+        assert separator.vocal_span(song) == (12.5, 201.0)
+
+    def test_deleted_with_the_song(self, separator, song, songs_dir):
+        write_cache(separator, song, span=[12.5, 201.0])
+        separator.remove_cached(song)
+        assert os.listdir(stems_dir(songs_dir)) == []
+
+    def test_says_when_the_start_is_found(self, separator, song, events):
+        separator._current = song
+        write_span(separator, "null\n")
+        found = []
+        events.on("vocal_span_changed", found.append)
+        polls = iter([1, 2, 3])
+
+        def poll(_seconds):
+            write_span(separator, "[12.5, 17.0]\n")
+            next(polls)
+
+        with patch("pikaraoke.lib.vocal_separator.sleep", side_effect=poll):
+            with pytest.raises(StopIteration):
+                separator._track_progress(song, partial_path(separator))
+        assert found == [song]
+
+
 class TestSeparationRate:
     @staticmethod
     def _separating(separator, songs_dir, samples, now):
@@ -274,7 +334,7 @@ class TestSeparationRate:
 
         with patch("pikaraoke.lib.vocal_separator.sleep", side_effect=poll):
             with pytest.raises(StopIteration):
-                separator._track_progress(partial_path(separator))
+                separator._track_progress(separator._current, partial_path(separator))
 
         assert [seconds for _t, seconds in separator._progress] == [6, 12]
 
@@ -383,10 +443,20 @@ class TestSeparate:
 
     def test_skips_a_song_cached_since_it_was_queued(self, separator, songs_dir):
         song = make_song(songs_dir)
-        write_cache(separator, song)
+        write_cache(separator, song, span=[10, 200])
         popen, calls = self.fake_separator()
         self.run_next(separator, song, popen)
         assert calls == []
+
+    def test_only_measures_a_cached_song_without_a_vocal_span(self, separator, songs_dir, events):
+        song = make_song(songs_dir)
+        track = write_cache(separator, song)
+        changed = []
+        events.on("vocal_span_changed", changed.append)
+        popen, calls = self.fake_separator()
+        self.run_next(separator, song, popen)
+        assert len(calls) == 1 and calls[0][3:6] == ["--measure", song, track]
+        assert changed == [song]
 
     def test_caches_what_the_separator_produced(self, separator, songs_dir, events):
         song = make_song(songs_dir)

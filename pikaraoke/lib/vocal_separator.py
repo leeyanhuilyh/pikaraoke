@@ -12,6 +12,7 @@ done. Only the vocals-removed track is kept: the original file already is the
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -77,6 +78,8 @@ _NO_VOCALS_SUFFIX = ".no_vocals.flac"
 # What tracks were cached as before FLAC, still read so they aren't separated again.
 _LEGACY_NO_VOCALS_SUFFIX = ".no_vocals.mp3"
 _FINGERPRINT_SUFFIX = ".json"
+# Where the singing starts and ends, a line of JSON for each model chunk.
+_SPAN_SUFFIX = ".span"
 # Raw PCM written while a separation runs, encoded to the mp3 once it finishes.
 _PARTIAL_SUFFIX = ".partial.pcm"
 
@@ -288,9 +291,47 @@ class VocalSeparator:
             return math.inf
         return (VOCALS_OFF_MARGIN_SECONDS - ahead) / (rate - 1)
 
+    def vocal_span(self, song_path: str) -> tuple[float | None, float | None]:
+        """Second of the song its singing starts, and ends, each None until it is known.
+
+        The end is only known once the whole song is separated: until then the
+        last sound so far may be followed by more.
+        """
+        try:
+            with open(self._path(song_path, _SPAN_SUFFIX), encoding="utf-8") as f:
+                # The last line may still be being written, so it only counts with its end.
+                lines = [line for line in f if line.endswith("\n")]
+            span = json.loads(lines[-1]) if lines else None
+        except FileNotFoundError:
+            return None, None
+        except (OSError, ValueError) as e:
+            logging.debug(f"Unreadable vocal span of {song_path}: {e}")
+            return None, None
+        if not span:
+            return None, None
+        first, last = span
+        return first, last if self.cached_track(song_path) else None
+
+    def finding_vocals(self, song_path: str) -> bool:
+        """Whether this song's vocal span is still being worked out, or about to be."""
+        return song_path == self._current or song_path in self._pending
+
+    def _is_done(self, song_path: str) -> bool:
+        """Whether there is nothing left to do for a song: it has its track and vocal span.
+
+        Songs separated before spans were kept lack theirs. An mp3 track is not
+        in step with its song, so for those it stays unknown.
+        """
+        track = self.cached_track(song_path)
+        if track is None:
+            return False
+        return track.endswith(_LEGACY_NO_VOCALS_SUFFIX) or os.path.isfile(
+            self._path(song_path, _SPAN_SUFFIX)
+        )
+
     def remove_cached(self, song_path: str) -> None:
         """Delete a song's cached track, so deleting a song reclaims its space."""
-        for suffix in (*_TRACK_SUFFIXES, _FINGERPRINT_SUFFIX, _PARTIAL_SUFFIX):
+        for suffix in (*_TRACK_SUFFIXES, _FINGERPRINT_SUFFIX, _SPAN_SUFFIX, _PARTIAL_SUFFIX):
             path = self._path(song_path, suffix)
             try:
                 os.remove(path)
@@ -303,7 +344,7 @@ class VocalSeparator:
         """Hand a song to the background worker, unless it is cached or already in line."""
         if song_path == self._current or song_path in self._pending:
             return
-        if self.cached_track(song_path):
+        if self._is_done(song_path):
             return
         self._pending.append(song_path)
         self._wake.set()
@@ -420,7 +461,10 @@ class VocalSeparator:
     def _separate_next(self) -> None:
         """Separate the song at the front of the line, unless it is cached by now."""
         song_path = self._pending.pop(0)
-        if self.cached_track(song_path):
+        track = self.cached_track(song_path)
+        if track:
+            if not self._is_done(song_path):
+                self._measure_span(song_path, track)
             return
         self._current = song_path
         try:
@@ -436,6 +480,26 @@ class VocalSeparator:
             self._process = None
             self._interrupted = False
             self._sweep_partials()
+            # Whether it worked or not, there is no more to come for this song.
+            self._events.emit("vocal_span_changed", song_path)
+
+    def _measure_span(self, song_path: str, track: str) -> None:
+        """Work out the vocal span of a song that was separated before spans were kept."""
+        cmd = [sys.executable, "-m", "pikaraoke.lib.mdx", "--measure", song_path, track]
+        cmd += ["--span", self._path(song_path, _SPAN_SUFFIX)]
+        cmd += ["--model-dir", os.path.join(get_data_directory(), "models")]
+        try:
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            )
+        except OSError as e:
+            logging.error(f"Could not start measuring the vocals: {e}")
+            return
+        lower_priority(process)
+        output, _unused = process.communicate()
+        if process.returncode != 0:
+            logging.error(f"Measuring the vocals of {song_path} failed: {output}")
+        self._events.emit("vocal_span_changed", song_path)
 
     def _separate(self, song_path: str) -> None:
         """Separate one song, writing its partial track as it goes, then cache it."""
@@ -448,7 +512,11 @@ class VocalSeparator:
         partial = self._path(song_path, _PARTIAL_SUFFIX)
         os.makedirs(stems_dir(self._songs_dir), exist_ok=True)
 
-        cmd = [sys.executable, "-m", "pikaraoke.lib.mdx", song_path, partial]
+        span = self._path(song_path, _SPAN_SUFFIX)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(span)  # an interrupted separation's, or of a file since replaced
+
+        cmd = [sys.executable, "-m", "pikaraoke.lib.mdx", song_path, partial, "--span", span]
         cmd += ["--model-dir", os.path.join(get_data_directory(), "models")]
         if self._profile:
             cmd += ["--device", self._profile["device"], "--threads", str(self._profile["threads"])]
@@ -464,7 +532,7 @@ class VocalSeparator:
         self._events.emit("vocals_separating", song_path)
 
         self._progress.clear()
-        sampler = spawn(self._track_progress, partial)
+        sampler = spawn(self._track_progress, song_path, partial)
         try:
             output, _unused = self._process.communicate()
         finally:
@@ -490,8 +558,10 @@ class VocalSeparator:
             if _encode_flac(partial, encoded):
                 self._store(song_path, encoded, fingerprint)
 
-    def _track_progress(self, partial: str) -> None:
-        """Note each time the partial track grows, for separation_rate."""
+    def _track_progress(self, song_path: str, partial: str) -> None:
+        """Note each time the partial track grows, for separation_rate, and when the
+        singing is found to start."""
+        singing = False
         while True:
             try:
                 seconds = os.path.getsize(partial) / PCM_BYTES_PER_SECOND
@@ -502,6 +572,9 @@ class VocalSeparator:
                 self._progress.append((now, seconds))
             while len(self._progress) > 2 and now - self._progress[0][0] > RATE_WINDOW_SECONDS:
                 self._progress.popleft()
+            if not singing and self.vocal_span(song_path)[0] is not None:
+                singing = True
+                self._events.emit("vocal_span_changed", song_path)
             sleep(PROGRESS_POLL_SECONDS)
 
     def _sweep_partials(self) -> None:
