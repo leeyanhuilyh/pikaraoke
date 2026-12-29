@@ -1,8 +1,9 @@
 """Fetches each song's lyrics once, in the background, and keeps them with the song.
 
 Lyrics are looked up when a song is downloaded or queued, and again if need be
-when it is up next, so they are usually there by its turn. Nothing ever waits for them: a song without internet, or
-whose lyrics LRCLIB doesn't have, plays as it always did.
+when it is up next, so they are usually there by its turn. Nothing ever waits for
+them: a song without internet, or whose lyrics LRCLIB doesn't have, plays as it
+always did.
 """
 
 import json
@@ -17,7 +18,7 @@ from gevent.event import Event
 from pikaraoke.lib.events import EventSystem
 from pikaraoke.lib.ffmpeg import get_media_duration
 from pikaraoke.lib.file_resolver import is_cdg_file
-from pikaraoke.lib.lrc import plain_text
+from pikaraoke.lib.lrc import parse_lrc, plain_text
 from pikaraoke.lib.lrclib import Lrclib, LrclibUnavailable
 from pikaraoke.lib.lyrics_matcher import FITS, LyricsResult, Match, SongName
 from pikaraoke.lib.song_list import LYRICS_DIR_NAME
@@ -105,13 +106,9 @@ class LyricsManager:
         """
         own = self._own_file(song_path)
         if own:
-            try:
-                with open(own, encoding="utf-8-sig") as f:
-                    text = f.read()
-            except (OSError, ValueError) as e:
-                logging.warning(f"Could not read lyrics file {own}: {e}")
-            else:
-                return {"source": "file", "timing": FITS, "synced": text, "plain": plain_text(text)}
+            text = _read_lyrics_file(own)
+            synced = text if parse_lrc(text) else None
+            return {"source": "file", "timing": FITS, "synced": synced, "plain": plain_text(text)}
         saved = self._load(song_path)
         return saved["results"][0] if saved and saved["results"] else None
 
@@ -233,6 +230,20 @@ class LyricsManager:
         logging.info(f"Lyrics for '{name}': {summary(found)}")
         if found:
             self._events.emit("lyrics_found", song_path)
+
+
+def _read_lyrics_file(path: str) -> str:
+    try:
+        with open(path, "rb") as f:
+            content = f.read()
+    except OSError as e:
+        logging.warning(f"Could not read lyrics file {path}: {e}")
+        return ""
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        # What Chinese lyrics files that aren't UTF-8 are in.
+        return content.decode("gb18030", "replace")
 
 
 def summary(found: list[_Fit]) -> str:
