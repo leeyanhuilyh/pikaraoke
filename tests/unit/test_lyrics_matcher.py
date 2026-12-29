@@ -45,6 +45,10 @@ class TestQueries:
                 "G.E.M. 光年之外",
             ),
             ("田馥甄 Hebe Tien [小幸運 A little happiness] Official Music Video", "田馥甄 小幸運"),
+            (
+                "【HD】周深 - 大魚 [歌詞字幕][動畫電影《大魚海棠》印象曲][完整高清音質] (Zhou Shen)",
+                "周深 大魚",
+            ),
             ("五月天   突然好想你    歌詞版", "五月天 突然好想你"),
             ("陳奕迅 Eason Chan《十年(國) [OT : 明年今日]》[Official MV]", "陳奕迅 十年"),
             ("李榮浩 Li Ronghao ⧸ 李白【歌詞】", "李榮浩 李白"),
@@ -107,6 +111,11 @@ class TestMatch:
             ("Stand By Me - Ben E. King", "Stand by Me - Remastered", "Ben E. King"),
             ("Sing King Karaoke - Let It Go (Idina Menzel)", "Let It Go", "Idina Menzel"),
             ("Someone Like You (In the Style of Adele) [Karaoke]", "Someone Like You", "Adele"),
+            (
+                "John Denver - Take Me Home, Country Roads",
+                "Take Me Home, Country Roads",
+                "John Denver",
+            ),
             ("Lady Gaga, Bradley Cooper - Shallow", "Shallow", "Lady Gaga & Bradley Cooper"),
             ("The Beatles - Hey Jude", "Hey Jude", "Beatles"),
             ("Simon and Garfunkel - Cecilia", "Cecilia", "Simon & Garfunkel"),
@@ -125,6 +134,7 @@ class TestMatch:
             ("張惠妹 - 如果你也聽說", "如果你也听说", "周杰伦"),
             ("Adele - Hello", "Hello", "Lionel Richie"),
             ("IU (아이유) - Good Day (좋은 날)", "GANADARA (Feat. 아이유)", "박재범"),
+            ("Mayday [ Here, After, Us ] Official Music Video", "Here", "¡MAYDAY!"),
             ("Let It Go (Idina Menzel)", "Let It Go", "Demi Lovato"),
             # The English half of a title is shared by unrelated songs
             ("周杰倫 Jay Chou【告白氣球 Love Confession】", "Love Confession", "Ruben"),

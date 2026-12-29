@@ -36,9 +36,10 @@ _TITLE_BRACKETS_RE = re.compile(r"[【「《『〈]([^】」》』〉]*)[】」�
 _BRACKETED_RE = re.compile(r"[(\[【《「『〈<][^)\]】》」』〉>]*[)\]】》」』〉>]")
 
 # Everything that ends one phrase and starts the next: brackets of any kind,
-# bars, slashes, a spaced dash, a dash touching a CJK character, and credits.
+# bars, slashes, a spaced dash, a dash touching a CJK character, and credits. Not
+# commas, as "Here, After, Us" is one title and not three.
 _SEPARATOR_RE = re.compile(
-    r"[()\[\]{}【】《》「」『』〈〉<>|/\\:;~,_\u29f8\u2502\u2013\u2014]"
+    r"[()\[\]{}【】《》「」『』〈〉<>|/\\:;~_\u29f8\u2502\u2013\u2014]"
     rf"|\s-+\s|(?<=[{_CJK}])\s*-+\s*|\s*-+\s*(?=[{_CJK}])"
     r"|(?<![a-z])(?:feat|ft|featuring)(?![a-z])\.?",
     re.IGNORECASE,
@@ -54,7 +55,7 @@ _NOISE_RE = re.compile(
     r"(?:官方|完整|歌[詞词]|正式|原|修[復复]|限定|特[別别]|[現现][場场]|[純纯]享|[動动][態态]|劇情|剧情|高清|伴奏|KTV|live|mv)+版"
     r"|官方|完整|高清|高[畫画][質质]|高音[質质]|[無无][損损]"
     r"|[動动][態态]歌[詞词]|歌[詞词]|(?:中文|[繁簡简][體体]?)?字幕|拼音"
-    r"|電視劇|电视剧|[電电]影|(?:主[題题]|片[頭头尾]|插)曲"
+    r"|電視劇|电视剧|(?:[動动][畫画])?[電电]影|[動动][畫画]|(?:主[題题]|片[頭头尾]|插)曲"
     r"|伴奏|[導导]唱|卡拉OK|[純纯]音[樂乐]|[無无]人[聲声]|消音|翻唱|[現现][場场]"
     # Not \b, which sees no word boundary in "官方MV"
     r"|(?<![a-z0-9])(?:official|music\s+video|lyrics?(?:\s+video)?|video|audio|visuali[sz]er"
@@ -165,7 +166,6 @@ class SongName:
         self._sides = [side for side in map(_unlabel, _SIDE_RE.split(tidied)) if side]
         self._phrases = _split_phrases(name)
         known = {_squash(text) for phrase in self._phrases for text in phrase}
-        # Whole sides too, for the title with a comma in it.
         self._phrases += [(side, side) for side in self._sides if _squash(side) not in known]
 
     def queries(self) -> list[str]:
