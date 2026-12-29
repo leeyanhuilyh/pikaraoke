@@ -53,7 +53,7 @@ _CREDIT_RE = re.compile(r"(?<![a-z])(?:feat|ft|featuring)(?![a-z]).*$", re.IGNOR
 # regex_tidy leaves: the Chinese ones, and any that aren't at the end.
 _NOISE_RE = re.compile(
     r"(?:官方|完整|歌[詞词]|正式|原|修[復复]|限定|特[別别]|[現现][場场]|[純纯]享|[動动][態态]|劇情|剧情|高清|伴奏|KTV|live|mv)+版"
-    r"|官方|完整|高清|高[畫画][質质]|高音[質质]|[無无][損损]"
+    r"|官方|[華华][納纳]|完整|高清|高[畫画][質质]|高音[質质]|[無无][損损]"
     r"|[動动][態态]歌[詞词]|歌[詞词]|(?:中文|[繁簡简][體体]?)?字幕|拼音"
     r"|電視劇|电视剧|(?:[動动][畫画])?[電电]影|[動动][畫画]|(?:主[題题]|片[頭头尾]|插)曲"
     r"|伴奏|[導导]唱|卡拉OK|[純纯]音[樂乐]|[無无]人[聲声]|消音|翻唱|[現现][場场]"
@@ -203,7 +203,7 @@ class SongName:
 
     def _find_title(self, title: str, artists: set[str]) -> int | None:
         """Index of the phrase that is this title, give or take the artist's name."""
-        wanted = _title_forms(title)
+        wanted = _title_forms(title, artists)
         for i, phrase in enumerate(self._phrases):
             for text in phrase:
                 # A CJK title may share its phrase with the artist, spaced or not.
@@ -252,15 +252,18 @@ def _artist_names(result: LyricsResult) -> set[str]:
     return {n for n in names if len(n) >= 2}
 
 
-def _title_forms(title: str) -> set[str]:
+def _title_forms(title: str, artists: set[str]) -> set[str]:
     """What a result's title may be written as in a file name.
 
     Without "(Live)" or " - Remastered", and by its CJK part alone where it has
     one: the English half of a title is a translation, and many songs share it.
+    LRCLIB has many titles like "Adele - Hello", where the artist isn't the title.
     """
     forms: set[str] = set()
     title = _CREDIT_RE.sub("", title)
-    for text in (title, _BRACKETED_RE.sub("", title), title.split(" - ")[0]):
+    parts = [p for p in title.split(" - ") if not _by_script(p) & artists] or [title]
+    title = " - ".join(parts)
+    for text in (title, _BRACKETED_RE.sub("", title), parts[0], _BRACKETED_RE.sub("", parts[0])):
         text = unicodedata.normalize("NFKC", text)
         cleaned = _NOISE_RE.sub(" ", text)
         for t in (text, cleaned):
