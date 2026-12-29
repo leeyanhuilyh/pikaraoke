@@ -312,6 +312,14 @@ class PlaybackController:
             return False
         return vocals_on or self.rendition_manager.no_vocals_available()
 
+    def vocals_off_wait(self) -> float | None:
+        """Seconds until vocals can be switched off without the song outrunning
+        its vocals-removed track: 0 for now, math.inf if it's too early to tell,
+        None if separation won't keep ahead of this song."""
+        if not self._using_rendition_manager:
+            return None
+        return self.rendition_manager.vocals_off_wait(self.now_playing_position or 0)
+
     def prepare_switch(self, semitones: int, vocals_on: bool) -> bool:
         """Get a rendition ready to switch to, rendering it next if needed.
 

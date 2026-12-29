@@ -1,6 +1,7 @@
 """Core karaoke engine for managing songs, queue, and playback."""
 
 import logging
+import math
 import os
 import socket
 import subprocess
@@ -17,6 +18,7 @@ from pikaraoke.lib.download_manager import DownloadManager
 from pikaraoke.lib.events import EventSystem
 from pikaraoke.lib.ffmpeg import (
     get_ffmpeg_version,
+    get_media_duration,
     is_transpose_enabled,
     supports_hardware_h264_encoding,
 )
@@ -40,6 +42,25 @@ from pikaraoke.lib.url_prefix import append_base_path_to_url
 from pikaraoke.lib.vocal_separator import BEFORE_PLAY, OFF, VocalSeparator
 from pikaraoke.lib.youtube_dl import get_youtubedl_version, upgrade_youtubedl
 from pikaraoke.version import __version__ as VERSION
+
+# How often a waiting vocals-off request checks on separation, and how long it
+# keeps waiting before giving up.
+VOCALS_OFF_POLL_SECONDS = 1
+VOCALS_OFF_WAIT_TIMEOUT_SECONDS = 300
+# Separation has to look too slow for this long before vocals off gives up, so
+# one slow model chunk doesn't decide it.
+VOCALS_OFF_SLOW_SECONDS = 20
+# Longer estimates than this swing too much to be worth showing.
+VOCALS_OFF_ESTIMATE_MAX_SECONDS = 60
+# The longest the pause before a song waits for its vocals-off track to get far
+# enough ahead (background mode). A computer that separates slower than this
+# allows starts the song anyway, and vocals off follows once it can.
+VOCALS_OFF_PAUSE_MAX_SECONDS = 20
+
+# The benchmark's test song: its vocals start right away, so a slow start shows.
+BENCHMARK_VIDEO_ID = "_PpoLowlXzE"
+BENCHMARK_URL = f"https://www.youtube.com/watch?v={BENCHMARK_VIDEO_ID}"
+BENCHMARK_DOWNLOAD_TIMEOUT_SECONDS = 600
 
 
 class SongInUseError(Exception):
@@ -72,6 +93,10 @@ class Karaoke:
     # Title of the song being separated ahead of playback, shown on the splash
     # screen. Separate from now_playing, which is empty until playback starts.
     separating_title: str | None = None
+    # Set to cancel a vocals-off request still waiting for separation to get
+    # far enough ahead (see set_vocals).
+    _vocals_off_request: threading.Event | None = None
+    benchmarking: bool = False
     volume: float
 
     qr_code_path: str | None = None
@@ -612,18 +637,34 @@ class Karaoke:
     def set_vocals(self, vocals_on: bool) -> bool:
         """Switch the current song's vocals on or off without restarting playback.
 
+        Turning vocals off while the song is still being separated waits until
+        separation is far enough ahead to stay ahead, then switches by itself:
+        switching sooner lets the player catch up with the end of the track,
+        which freezes the song.
+
         Returns:
-            True if the switch was made, False if this song can't switch (yet).
+            True if the switch was made now, False if it was refused or is waiting.
         """
+        self._cancel_vocals_off_request()
         pc = self.playback_controller
-        # The second check refuses too: while the vocals-off track is still
-        # catching up with the playhead, switching to it would stall the player.
-        if not pc.can_switch_vocals(vocals_on) or not pc.prepare_switch(
-            pc.now_playing_transpose, vocals_on
-        ):
-            # MSG: Message shown when the vocals button is used before the song's vocals have been separated
-            self.log_and_send(_("Vocals can't be switched for this song yet"), "danger")
-            return False
+        if not pc.can_switch_vocals(vocals_on):
+            return self._refuse_vocals_switch()
+        if not vocals_on:
+            wait = pc.vocals_off_wait()
+            if wait != 0:
+                # Even a separation that looks too slow gets a chance: its speed
+                # is measured over a few model chunks, and one slow one can tip it.
+                self._switch_vocals_off_when_ready(math.inf if wait is None else wait)
+                return False
+        return self._switch_vocals(vocals_on)
+
+    def _switch_vocals(self, vocals_on: bool) -> bool:
+        """Make the switch, unless the track isn't rendered far enough yet."""
+        pc = self.playback_controller
+        # While the vocals-off track is still being rendered up to the playhead,
+        # switching to it would stall the player, so this refuses too.
+        if not pc.prepare_switch(pc.now_playing_transpose, vocals_on):
+            return self._refuse_vocals_switch()
         pc.now_playing_vocals = vocals_on
         if vocals_on:
             # MSG: Message shown after the song's vocals are switched back on
@@ -633,6 +674,70 @@ class Karaoke:
             self.log_and_send(_("Vocals off"))
         self.events.emit("now_playing_update")
         return True
+
+    def _refuse_vocals_switch(self) -> bool:
+        # MSG: Message shown when the vocals button is used before the song's vocals have been separated
+        self.log_and_send(_("Vocals can't be switched for this song yet"), "danger")
+        return False
+
+    def _refuse_vocals_off_too_slow(self) -> None:
+        self.log_and_send(
+            # MSG: Message shown when this computer separates the song's vocals slower than the song plays, so turning them off would freeze it. Next time the song is played its vocals are ready.
+            _(
+                "Vocals can't be turned off for this song: this computer is separating them slower than the song plays"
+            ),
+            "danger",
+        )
+
+    def _cancel_vocals_off_request(self) -> None:
+        if self._vocals_off_request is not None:
+            self._vocals_off_request.set()
+            self._vocals_off_request = None
+
+    def _switch_vocals_off_when_ready(self, wait: float) -> None:
+        """Tell the singer how long vocals off will take, then switch once it's safe."""
+        if wait > VOCALS_OFF_ESTIMATE_MAX_SECONDS:
+            # MSG: Message shown when vocals off was pressed while the song's vocals are still being separated, and how long that will take isn't known yet
+            self.log_and_send(_("Vocals will turn off once separation is far enough ahead"))
+        else:
+            # MSG: Message shown when vocals off was pressed while the song's vocals are still being separated, followed by roughly how many seconds until they turn off
+            self.log_and_send(_("Vocals will turn off in about %s seconds") % math.ceil(wait))
+        cancel = threading.Event()
+        self._vocals_off_request = cancel
+        threading.Thread(
+            target=self._await_vocals_off,
+            args=(cancel, self.playback_controller.now_playing_url),
+            daemon=True,
+        ).start()
+
+    def _await_vocals_off(self, cancel: threading.Event, stream_url: str | None) -> None:
+        """Switch vocals off as soon as separation can keep ahead, unless the
+        singer changed their mind or the song changed meanwhile."""
+        deadline = time.monotonic() + VOCALS_OFF_WAIT_TIMEOUT_SECONDS
+        too_slow_since = None
+        while not cancel.wait(VOCALS_OFF_POLL_SECONDS):
+            pc = self.playback_controller
+            if pc.now_playing_url != stream_url:
+                return
+            wait = pc.vocals_off_wait()
+            now = time.monotonic()
+            if wait is not None:
+                too_slow_since = None
+            elif too_slow_since is None:
+                too_slow_since = now
+            if wait == 0:
+                if self._vocals_off_request is cancel:
+                    self._vocals_off_request = None
+                self._switch_vocals(False)
+                return
+            too_slow = (
+                too_slow_since is not None and now - too_slow_since >= VOCALS_OFF_SLOW_SECONDS
+            )
+            if too_slow or now >= deadline:
+                if self._vocals_off_request is cancel:
+                    self._vocals_off_request = None
+                self._refuse_vocals_off_too_slow()
+                return
 
     def volume_change(self, vol_level: float) -> bool:
         """Set the volume level.
@@ -752,24 +857,97 @@ class Karaoke:
     def prepare_vocals(self, song_path: str) -> None:
         """Get a song's vocal separation going ahead of everything else, as it's about to play.
 
-        In before_play mode, also hold playback until separation has a head
-        start, so vocals can be switched off from the first bar. That takes
-        seconds, not the whole song: separation runs faster than playback, so
-        from there the vocals-off track stays ahead on its own.
+        Then hold playback, behind a "Separating vocals" splash, until vocals
+        can be switched off from the first bar. That takes seconds, not the
+        whole song: separation runs faster than playback, so from there the
+        vocals-off track stays ahead on its own. before_play waits for a head
+        start however long it takes; background waits only a short while, and
+        not at all on a computer too slow to keep up.
         """
         separator = self.vocal_separator
         if separator.mode == OFF or separator.cached_track(song_path):
             return
         separator.prioritize(song_path)
-        if separator.mode != BEFORE_PLAY:
-            return
         self.separating_title = self.song_manager.display_name_from_path(song_path)
         self.update_now_playing_socket()
         try:
-            separator.wait_for_head_start(song_path)
+            if separator.mode == BEFORE_PLAY:
+                separator.wait_for_head_start(song_path)
+            else:
+                self._wait_for_vocals_off(song_path)
         finally:
             self.separating_title = None
             self.update_now_playing_socket()
+
+    def separate_next_song(self) -> None:
+        """Start separating the song next in the queue, so the pause before it is a head start."""
+        if self.vocal_separator.mode != OFF and self.queue_manager.queue:
+            self.vocal_separator.prioritize(self.queue_manager.queue[0]["file"])
+
+    def _wait_for_vocals_off(self, song_path: str) -> None:
+        """Wait until vocals off can be switched on at the start of this song, briefly."""
+        separator = self.vocal_separator
+        duration = get_media_duration(song_path)
+        deadline = time.monotonic() + VOCALS_OFF_PAUSE_MAX_SECONDS
+        while time.monotonic() < deadline:
+            wait = separator.seconds_until_vocals_off(song_path, 0, duration)
+            if wait == 0 or wait is None:
+                return
+            time.sleep(VOCALS_OFF_POLL_SECONDS / 4)
+        logging.info(f"Starting before vocals off is ready: {song_path}")
+
+    def run_benchmark(self) -> bool:
+        """Time vocal separation on this computer with the test song, then play it.
+
+        Returns False if a benchmark is already running.
+        """
+        if self.benchmarking:
+            return False
+        self.benchmarking = True
+        threading.Thread(target=self._benchmark, daemon=True).start()
+        return True
+
+    def _benchmark(self) -> None:
+        try:
+            song_path = self._benchmark_song()
+            if song_path is None:
+                # MSG: Message shown when the separation benchmark's test song could not be downloaded
+                self.log_and_send(_("Benchmark: could not get the test song"), "danger")
+                return
+            # MSG: Message shown while the separation benchmark times vocal separation
+            self.log_and_send(_("Benchmark: timing vocal separation, this takes a minute or two"))
+            profile = self.vocal_separator.benchmark(song_path).get()
+            if profile is None:
+                # MSG: Message shown when the separation benchmark failed
+                self.log_and_send(_("Benchmark: vocal separation failed to run"), "danger")
+                return
+            self.log_and_send(benchmark_summary(profile), "success")
+            # Played from scratch, so its pause and vocals off show this computer for real.
+            self.vocal_separator.remove_cached(song_path)
+            self.queue_manager.enqueue(song_path, "Benchmark")
+        finally:
+            self.benchmarking = False
+
+    def _benchmark_song(self) -> str | None:
+        """The test song's path, downloading it first if it isn't in the library."""
+        song_path = self.song_manager.songs.find_by_id(self.download_path, BENCHMARK_VIDEO_ID)
+        if song_path:
+            return song_path
+        errors = self._benchmark_download_errors()
+        # MSG: Title the separation benchmark's test song is downloaded under
+        self.download_manager.queue_download(BENCHMARK_URL, False, "Benchmark", _("Benchmark song"))
+        deadline = time.monotonic() + BENCHMARK_DOWNLOAD_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(2)
+            song_path = self.song_manager.songs.find_by_id(self.download_path, BENCHMARK_VIDEO_ID)
+            if song_path:
+                return song_path
+            if self._benchmark_download_errors() > errors:
+                return None  # every retry failed
+        return None
+
+    def _benchmark_download_errors(self) -> int:
+        return sum(e["url"] == BENCHMARK_URL for e in self.download_manager.download_errors)
 
     def register_downloaded_song(self, song_path: str, youtube_id: str | None) -> None:
         """Add a finished download to the library, then announce it to browsers.
@@ -805,6 +983,7 @@ class Karaoke:
                 # Start next song from queue if not currently playing
                 if len(self.queue_manager.queue) > 0 and not self.playback_controller.is_playing:
                     self.reset_now_playing()
+                    self.separate_next_song()
                     # Splash delay between songs
                     splash_delay = self.preferences.get_or_default("splash_delay")
                     i = 0
@@ -843,3 +1022,30 @@ class Karaoke:
             except KeyboardInterrupt:
                 logging.warning("Keyboard interrupt: Exiting pikaraoke...")
                 self.running = False
+
+
+def benchmark_summary(profile: dict) -> str:
+    """One line on what a separation benchmark found, for the singer."""
+    # MSG: Names the computer's graphics chip in the benchmark result
+    device = _("graphics chip") if profile["device"] == "gpu" else _("CPU")
+    values = {"speed": profile["speed"], "device": device, "threads": profile["threads"]}
+    if profile["speed"] <= 1:
+        return (
+            # MSG: Benchmark result when vocal separation is too slow to keep up with playback
+            _(
+                "Benchmark: vocals separate at %(speed)sx playback speed on the %(device)s, "
+                "too slow to keep up with a song. Vocals off is only ready for songs "
+                "separated before they play."
+            )
+            % values
+        )
+    values["pause"] = math.ceil(profile["head_start_seconds"])
+    # MSG: Benchmark result: how much faster than playback vocals separate, and how long a song that isn't separated yet waits before it starts
+    return (
+        _(
+            "Benchmark: vocals separate %(speed)sx faster than playback on the %(device)s "
+            "(%(threads)s threads). A song that isn't separated yet starts after about "
+            "%(pause)s seconds, with vocals off ready."
+        )
+        % values
+    )

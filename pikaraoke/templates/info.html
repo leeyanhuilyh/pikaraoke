@@ -286,6 +286,30 @@
 				}
 			});
 
+			// Vocal separation benchmark
+			function showSeparationProfile() {
+				$.getJSON("{{ url_for('admin.separation_profile') }}", function(data) {
+					$("#benchmark-btn").toggleClass("is-loading", data.benchmarking).prop("disabled", data.benchmarking);
+					if (data.benchmarking) setTimeout(showSeparationProfile, 5000);
+					var p = data.profile;
+					if (!p) return;
+					// {# MSG: Names the computer's graphics chip in the vocal separation benchmark result. #}
+					var device = p.device === "gpu" ? {{ _('graphics chip') | tojson }} : {{ _('CPU') | tojson }};
+					// {# MSG: Vocal separation benchmark result on the info page. The placeholders are a speed multiple, a device name, a thread count and seconds. #}
+					var text = {{ _('Separates %(speed)sx faster than playback on the %(device)s with %(threads)s threads. A song not separated yet needs about %(pause)ss before vocals off is ready.', speed='{speed}', device='{device}', threads='{threads}', pause='{pause}') | tojson }};
+					$("#separation-profile").text(text
+						.replace("{speed}", p.speed).replace("{device}", device)
+						.replace("{threads}", p.threads).replace("{pause}", Math.ceil(p.head_start_seconds || 0)));
+				});
+			}
+			showSeparationProfile();
+			$("#benchmark-btn").click(function() {
+				$(this).addClass("is-loading").prop("disabled", true);
+				$.post("{{ url_for('admin.benchmark') }}", function() {
+					setTimeout(showSeparationProfile, 5000);
+				});
+			});
+
 			// Sync Now button
 			$("#sync-library-btn").click(function() {
 				var $btn = $(this);
@@ -399,6 +423,28 @@
 					<p class="is-size-7 has-text-warning mt-3">
 						{# MSG: Help text explaining what Sync Now does. #}
 						{% trans %}Reconciles the library with the song directory in the background.{% endtrans %}
+					</p>
+				</div>
+			</div>
+
+			<hr class="my-0">
+			<header class="card-header py-3 px-5 collapsible-header is-collapsed">
+				{# MSG: Header of the section that benchmarks vocal separation on this computer. #}
+				<h3 class="m-0">{% trans %}Vocal separation{% endtrans %}</h3>
+			</header>
+			<div class="card-content collapsible-content">
+				<div class="content">
+					<p id="separation-profile">
+						{# MSG: Shown before vocal separation has been benchmarked on this computer. #}
+						{% trans %}Not benchmarked on this computer yet.{% endtrans %}
+					</p>
+					<button id="benchmark-btn" class="button is-primary is-inverted">
+						{# MSG: Button that times vocal separation on this computer. #}
+						{% trans %}Run benchmark{% endtrans %}
+					</button>
+					<p class="is-size-7 has-text-warning mt-3">
+						{# MSG: Help text explaining what the vocal separation benchmark does. #}
+						{% trans %}Downloads a test song if it isn't in the library, times vocal separation on the CPU and the graphics chip, keeps the faster, then plays the song.{% endtrans %}
 					</p>
 				</div>
 			</div>

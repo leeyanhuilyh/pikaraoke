@@ -51,9 +51,12 @@ dev = [
 ]
 # Only where onnxruntime publishes current packages: none for Python 3.10,
 # Intel Macs or 32-bit ARM since 1.23. Elsewhere vocal separation is unavailable.
+# On 64-bit Intel/AMD Windows, the DirectML build, which is onnxruntime that can
+# also run on the graphics chip (pikaraoke/lib/mdx.py picks whichever is faster).
 vocal-separation = [
     "numpy; python_version >= '3.11' and platform_machine != 'armv7l' and (sys_platform != 'darwin' or platform_machine == 'arm64')",
-    "onnxruntime; python_version >= '3.11' and platform_machine != 'armv7l' and (sys_platform != 'darwin' or platform_machine == 'arm64')",
+    "onnxruntime; python_version >= '3.11' and platform_machine != 'armv7l' and (sys_platform != 'darwin' or platform_machine == 'arm64') and (sys_platform != 'win32' or platform_machine != 'AMD64')",
+    "onnxruntime-directml; python_version >= '3.11' and sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 translations = [
     "deep-translator>=1.11.4",

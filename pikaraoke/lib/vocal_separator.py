@@ -15,15 +15,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections import deque
 
 from gevent import Greenlet, sleep, spawn
-from gevent.event import Event
+from gevent.event import AsyncResult, Event
 
 from pikaraoke.lib.events import EventSystem
 from pikaraoke.lib.ffmpeg import (
@@ -44,15 +46,36 @@ BACKGROUND = "background"
 BEFORE_PLAY = "before_play"
 MODES = (OFF, BACKGROUND, BEFORE_PLAY)
 
-# The separated track is only ever a backing track behind a live singer.
-MP3_BITRATE = "192k"
 
 # How much vocals-removed audio a song needs before it starts, in before_play
 # mode. Separation then runs faster than playback, so it stays ahead from here.
 PLAYBACK_HEAD_START_SECONDS = 15
 HEAD_START_TIMEOUT_SECONDS = 180
 
-_NO_VOCALS_SUFFIX = ".no_vocals.mp3"
+# How far the vocals-removed track must be ahead of the playhead to switch to
+# it: the player's own lookahead, plus the ~6s the track grows by at a time
+# (one model chunk), plus a segment of slack.
+VOCALS_OFF_MARGIN_SECONDS = 15
+# Separation speed is measured over this much recent time, so a laptop that
+# slows down as it heats up is judged on how fast it separates now.
+RATE_WINDOW_SECONDS = 30
+# Less than this and one model chunk more or less skews the estimate too far.
+RATE_MIN_SPAN_SECONDS = 10
+PROGRESS_POLL_SECONDS = 0.5
+# Until a song's own separation speed can be measured, the speed remembered
+# from earlier songs stands in for it, at this share: other work on the
+# machine can make one song separate slower than the last.
+REMEMBERED_SPEED_SHARE = 0.8
+# The benchmark run the first time separation is needed is kept short, since a
+# song may be waiting on it.
+FIRST_BENCHMARK_SECONDS = 12
+PROFILE_FILE = "separation_profile.json"
+
+# FLAC rather than mp3: lossless, so the vocals-off tracks rendered from it
+# lose nothing, and three times quicker to encode, at about three times the size.
+_NO_VOCALS_SUFFIX = ".no_vocals.flac"
+# What tracks were cached as before FLAC, still read so they aren't separated again.
+_LEGACY_NO_VOCALS_SUFFIX = ".no_vocals.mp3"
 _FINGERPRINT_SUFFIX = ".json"
 # Raw PCM written while a separation runs, encoded to the mp3 once it finishes.
 _PARTIAL_SUFFIX = ".partial.pcm"
@@ -101,16 +124,25 @@ class VocalSeparator:
         events: EventSystem,
         preferences: PreferenceManager,
         songs_dir: str,
+        profile_path: str | None = None,
     ) -> None:
         self._events = events
         self._preferences = preferences
         self._songs_dir = songs_dir
+        # What the benchmark found works best here, and how fast separation
+        # has run lately: see profile.
+        self._profile_path = profile_path or os.path.join(get_data_directory(), PROFILE_FILE)
+        self._profile: dict | None = _load_profile(self._profile_path)
+        self._benchmarks: list[tuple[str | None, float, AsyncResult]] = []
         self._pending: list[str] = []
         self._wake = Event()
         self._worker: Greenlet | None = None
         self._current: str | None = None
         self._process: subprocess.Popen | None = None
         self._interrupted = False
+        # (time, seconds separated) each time the current song's track grew,
+        # over the last RATE_WINDOW_SECONDS.
+        self._progress: deque[tuple[float, float]] = deque()
 
     def start(self) -> None:
         """Start the background separation worker.
@@ -122,6 +154,25 @@ class VocalSeparator:
         self._sweep_partials()
         self._worker = spawn(self._process_queue)
         logging.debug("Vocal separation worker started")
+
+    @property
+    def profile(self) -> dict | None:
+        """This machine's separation setup: device ("cpu" or "gpu"), threads, speed
+        (seconds of song separated per second), and the benchmark's head_start_seconds
+        and setups. None until a benchmark has run."""
+        return self._profile
+
+    def benchmark(self, song_path: str | None = None, seconds: float | None = None) -> AsyncResult:
+        """Time separation here and keep the fastest setup, ahead of any song waiting.
+
+        Runs on the worker, after any separation already running, so the two
+        never compete for the CPU. The result holds the new profile, or None if
+        the benchmark failed.
+        """
+        result = AsyncResult()
+        self._benchmarks.append((song_path, seconds or 0, result))
+        self._wake.set()
+        return result
 
     @property
     def mode(self) -> str:
@@ -140,8 +191,15 @@ class VocalSeparator:
         A cached track whose source has changed size or mtime since it was made
         belongs to a file that is no longer there, so it is reported as a miss.
         """
-        track = self._path(song_path, _NO_VOCALS_SUFFIX)
-        if not os.path.isfile(track):
+        track = next(
+            (
+                path
+                for path in (self._path(song_path, suffix) for suffix in _TRACK_SUFFIXES)
+                if os.path.isfile(path)
+            ),
+            None,
+        )
+        if track is None:
             return None
         try:
             with open(self._path(song_path, _FINGERPRINT_SUFFIX), encoding="utf-8") as f:
@@ -174,9 +232,65 @@ class VocalSeparator:
         except OSError:
             return 0.0
 
+    def separation_rate(self, song_path: str) -> float | None:
+        """Seconds of track separated per second lately, or None until that can be told.
+
+        Measured up to now rather than to the last time the track grew, so a
+        separation that has stalled reads as slowing down.
+        """
+        if song_path != self._current:
+            return None
+        remembered = self._profile and self._profile.get("speed")
+        fallback = remembered * REMEMBERED_SPEED_SHARE if remembered else None
+        if len(self._progress) < 2:
+            return fallback
+        first_time, first_seconds = self._progress[0]
+        _last_time, last_seconds = self._progress[-1]
+        span = time.monotonic() - first_time
+        if span < RATE_MIN_SPAN_SECONDS:
+            return fallback
+        return (last_seconds - first_seconds) / span
+
+    def seconds_until_vocals_off(
+        self, song_path: str, position: float, duration: float | None
+    ) -> float | None:
+        """How long until the vocals-removed track can be switched to at `position`.
+
+        Being ahead of the playhead right now isn't enough: on a slow laptop
+        separation can run slower than the song plays, and the player then
+        catches up with the end of the track and freezes. So the track has to
+        be VOCALS_OFF_MARGIN_SECONDS ahead, and separation has to finish
+        before the playhead would catch it up.
+
+        Returns 0 when it can be switched to now, an estimate in seconds when
+        separation will get far enough ahead, math.inf when it is too early to
+        tell, and None when separation won't keep ahead of this song at all.
+        """
+        if self.cached_track(song_path):
+            return 0.0
+        if song_path != self._current:
+            return math.inf if song_path in self._pending else None
+        rate = self.separation_rate(song_path)
+        if rate is None:
+            return math.inf
+        ready = self.seconds_ready(song_path)
+        if duration:
+            finishes_in = (duration - ready) / rate if rate > 0 else math.inf
+            if finishes_in > duration - position - VOCALS_OFF_MARGIN_SECONDS:
+                return None
+        elif rate <= 1:
+            return None
+        ahead = ready - position
+        if ahead >= VOCALS_OFF_MARGIN_SECONDS:
+            return 0.0
+        if rate <= 1:
+            # Only just short of the end, with separation all but done.
+            return math.inf
+        return (VOCALS_OFF_MARGIN_SECONDS - ahead) / (rate - 1)
+
     def remove_cached(self, song_path: str) -> None:
         """Delete a song's cached track, so deleting a song reclaims its space."""
-        for suffix in (_NO_VOCALS_SUFFIX, _FINGERPRINT_SUFFIX, _PARTIAL_SUFFIX):
+        for suffix in (*_TRACK_SUFFIXES, _FINGERPRINT_SUFFIX, _PARTIAL_SUFFIX):
             path = self._path(song_path, suffix)
             try:
                 os.remove(path)
@@ -235,13 +349,73 @@ class VocalSeparator:
         return False
 
     def _process_queue(self) -> None:
-        """Separate queued songs one at a time, forever."""
+        """Separate queued songs one at a time, forever, benchmarking first when asked
+        to, and before the first song when this machine has never been benchmarked."""
         while True:
+            if self._benchmarks:
+                self._run_benchmark(*self._benchmarks.pop(0))
+                continue
             if not self._pending:
                 self._wake.clear()
                 self._wake.wait()
                 continue
+            if self._profile is None:
+                self._run_benchmark(None, FIRST_BENCHMARK_SECONDS, AsyncResult())
             self._separate_next()
+
+    def _run_benchmark(self, song_path: str | None, seconds: float, result: AsyncResult) -> None:
+        """Run mdx's benchmark and keep what it found as this machine's profile."""
+        cmd = [sys.executable, "-m", "pikaraoke.lib.mdx", "--benchmark"]
+        if song_path:
+            cmd.append(song_path)
+        if seconds:
+            cmd += ["--seconds", str(seconds)]
+        cmd += ["--model-dir", os.path.join(get_data_directory(), "models")]
+        logging.info(f"Benchmarking vocal separation on {song_path or 'generated audio'}")
+        try:
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            )
+        except OSError as e:
+            logging.error(f"Could not start the vocal separation benchmark: {e}")
+            result.set(None)
+            return
+        lower_priority(process)
+        output, errors = process.communicate()
+        try:
+            found = json.loads(output.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            logging.error(
+                f"Vocal separation benchmark failed (exit {process.returncode}): {errors}"
+            )
+            result.set(None)
+            return
+        found["benchmarked_at"] = int(time.time())
+        logging.info(
+            f"Vocal separation benchmark: {found['speed']}x playback speed on the "
+            f"{found['device']} with {found['threads']} threads, "
+            f"{found['head_start_seconds']}s to a head start"
+        )
+        self._save_profile(found)
+        result.set(found)
+
+    def _save_profile(self, profile: dict) -> None:
+        self._profile = profile
+        try:
+            os.makedirs(os.path.dirname(self._profile_path), exist_ok=True)
+            with open(self._profile_path, "w", encoding="utf-8") as f:
+                json.dump(profile, f)
+        except OSError as e:
+            logging.warning(f"Could not save the vocal separation profile: {e}")
+
+    def _remember_speed(self, seconds: float, elapsed: float) -> None:
+        """Fold a finished separation's speed into the profile, half old and half new,
+        so the next song can be judged before its own speed is known."""
+        if self._profile is None or elapsed <= 0:
+            return
+        speed = seconds / elapsed
+        old = self._profile.get("speed") or speed
+        self._save_profile({**self._profile, "speed": round((old + speed) / 2, 2)})
 
     def _separate_next(self) -> None:
         """Separate the song at the front of the line, unless it is cached by now."""
@@ -276,6 +450,8 @@ class VocalSeparator:
 
         cmd = [sys.executable, "-m", "pikaraoke.lib.mdx", song_path, partial]
         cmd += ["--model-dir", os.path.join(get_data_directory(), "models")]
+        if self._profile:
+            cmd += ["--device", self._profile["device"], "--threads", str(self._profile["threads"])]
         logging.info(f"Separating vocals: {song_path}")
         try:
             self._process = subprocess.Popen(
@@ -287,7 +463,12 @@ class VocalSeparator:
         lower_priority(self._process)
         self._events.emit("vocals_separating", song_path)
 
-        output, _unused = self._process.communicate()
+        self._progress.clear()
+        sampler = spawn(self._track_progress, partial)
+        try:
+            output, _unused = self._process.communicate()
+        finally:
+            sampler.kill()
         if self._interrupted:
             return
         if self._process.returncode != 0:
@@ -297,10 +478,31 @@ class VocalSeparator:
             )
             return
 
+        if len(self._progress) >= 2:
+            (first_time, first_seconds), (last_time, last_seconds) = (
+                self._progress[0],
+                self._progress[-1],
+            )
+            self._remember_speed(last_seconds - first_seconds, last_time - first_time)
+
         with tempfile.TemporaryDirectory(prefix="pikaraoke-separation-") as work_dir:
-            encoded = os.path.join(work_dir, "no_vocals.mp3")
-            if _encode_mp3(partial, encoded):
+            encoded = os.path.join(work_dir, "no_vocals.flac")
+            if _encode_flac(partial, encoded):
                 self._store(song_path, encoded, fingerprint)
+
+    def _track_progress(self, partial: str) -> None:
+        """Note each time the partial track grows, for separation_rate."""
+        while True:
+            try:
+                seconds = os.path.getsize(partial) / PCM_BYTES_PER_SECOND
+            except OSError:
+                seconds = 0.0
+            now = time.monotonic()
+            if seconds > 0 and (not self._progress or seconds > self._progress[-1][1]):
+                self._progress.append((now, seconds))
+            while len(self._progress) > 2 and now - self._progress[0][0] > RATE_WINDOW_SECONDS:
+                self._progress.popleft()
+            sleep(PROGRESS_POLL_SECONDS)
 
     def _sweep_partials(self) -> None:
         """Delete partial tracks no longer being written.
@@ -342,16 +544,26 @@ class VocalSeparator:
         return track
 
 
-def _encode_mp3(pcm_path: str, mp3_path: str) -> bool:
-    """Encode the separator's raw PCM to mp3 with ffmpeg.
+def _load_profile(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            profile = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        logging.warning(f"Unreadable vocal separation profile, benchmarking again: {e}")
+        return None
+    return profile if {"device", "threads", "speed"} <= profile.keys() else None
 
-    ffmpeg records the mp3 encoder's 1105-sample delay in the file and trims it
-    again when decoding, so the track stays sample-aligned with the original.
-    An encoder that skips that header leaves the track about 25ms late.
-    """
+
+_TRACK_SUFFIXES = (_NO_VOCALS_SUFFIX, _LEGACY_NO_VOCALS_SUFFIX)
+
+
+def _encode_flac(pcm_path: str, flac_path: str) -> bool:
+    """Encode the separator's raw PCM to FLAC with ffmpeg, sample for sample."""
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", PCM_FORMAT, "-ar", str(PCM_SAMPLE_RATE)]
     cmd += ["-ac", str(PCM_CHANNELS)]
-    cmd += ["-i", pcm_path, "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, mp3_path]
+    cmd += ["-i", pcm_path, "-c:a", "flac", flac_path]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except OSError as e:

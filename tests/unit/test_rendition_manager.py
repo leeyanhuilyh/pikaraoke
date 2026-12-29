@@ -1122,6 +1122,61 @@ class TestFollowingAPartialTrack:
             assert rm._open_no_vocals() == ("/stems/x.no_vocals.mp3", None)
 
 
+class TestPacingWhileSeparating:
+    """Every rendition following separation competes with it for the CPU, so only the
+    key being sung gets one ahead of being asked for."""
+
+    @staticmethod
+    def _rm(prefs, separator, active=Rendition(0)):
+        rm = RenditionManager(prefs, vocal_separator=separator)
+        rm._source_path = "/songs/Song---abc12345678.mp4"
+        rm._active = active
+        return rm
+
+    def test_only_the_sung_key_follows_a_track_still_being_written(self, test_prefs):
+        rm = self._rm(test_prefs, _separator(track=None, partial="/stems/x.partial.pcm"))
+
+        assert rm._can_pace(Rendition(0, False)) is True
+        assert rm._can_pace(Rendition(1, False)) is False
+        assert rm._can_pace(Rendition(1)) is True
+
+    def test_follows_the_new_key_after_a_key_change(self, test_prefs):
+        rm = self._rm(
+            test_prefs, _separator(track=None, partial="/stems/x.partial.pcm"), Rendition(2)
+        )
+
+        assert rm._can_pace(Rendition(2, False)) is True
+        assert rm._can_pace(Rendition(0, False)) is False
+
+    def test_every_key_once_the_track_is_finished(self, test_prefs):
+        rm = self._rm(test_prefs, _separator(track="/stems/x.no_vocals.mp3"))
+
+        assert rm._can_pace(Rendition(-3, False)) is True
+
+    def test_one_already_running_keeps_its_turn(self, test_prefs):
+        rm = self._rm(test_prefs, _separator(track=None, partial="/stems/x.partial.pcm"))
+        rm._audio_processes = {Rendition(1, False): MagicMock()}
+
+        assert rm._can_pace(Rendition(1, False)) is True
+
+    def test_vocals_off_wait_asks_the_separator_about_this_song(self, test_prefs):
+        separator = _separator(track=None, partial="/stems/x.partial.pcm")
+        separator.seconds_until_vocals_off.return_value = 7.0
+        rm = self._rm(test_prefs, separator)
+        rm._fr = _make_mock_fr(duration=240)
+
+        assert rm.vocals_off_wait(30) == 7.0
+        separator.seconds_until_vocals_off.assert_called_once_with(
+            "/songs/Song---abc12345678.mp4", 30, 240
+        )
+
+    def test_no_vocals_off_wait_without_a_separator(self, test_prefs):
+        rm = RenditionManager(test_prefs)
+        rm._source_path = "/songs/Song---abc12345678.mp4"
+
+        assert rm.vocals_off_wait(30) is None
+
+
 class TestPacingAroundFollowedTracks:
     """A vocals-off rendition reading a track still being separated is held back by
     separation, not CPU, so pacing must neither freeze it nor hand it the slot."""

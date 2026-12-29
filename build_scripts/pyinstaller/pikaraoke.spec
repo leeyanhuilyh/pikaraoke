@@ -21,7 +21,9 @@ a = Analysis(
         # Flask-SocketIO loads its async driver by name at runtime
         "engineio.async_drivers.gevent",
     ],
-    excludes=["tkinter"],
+    # sympy (and mpmath, which it needs) come with onnxruntime-directml for model
+    # conversion tools the app never uses.
+    excludes=["tkinter", "sympy", "mpmath"],
 )
 pyz = PYZ(a.pure)
 exe = EXE(

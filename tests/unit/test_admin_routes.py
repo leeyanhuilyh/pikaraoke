@@ -1,6 +1,7 @@
 """Tests for admin authentication routes."""
 
 import datetime
+from unittest.mock import MagicMock, patch
 
 import pytest
 import werkzeug
@@ -118,3 +119,32 @@ class TestSetAdminPassword:
         client.post("/admin_password", data={"admin_password": "new-one"})
 
         assert auth.verify(PASSWORD)
+
+
+class TestSeparationBenchmark:
+    @pytest.fixture
+    def karaoke(self):
+        k = MagicMock()
+        k.benchmarking = False
+        k.vocal_separator.profile = {"device": "cpu", "threads": 4, "speed": 3.0}
+        with patch("pikaraoke.routes.admin.get_karaoke_instance", return_value=k):
+            yield k
+
+    def test_reports_the_profile(self, client, karaoke):
+        _login(client)
+        data = client.get("/separation_profile").get_json()
+        assert data == {"profile": karaoke.vocal_separator.profile, "benchmarking": False}
+
+    def test_starts_a_benchmark(self, client, karaoke):
+        _login(client)
+        karaoke.run_benchmark.return_value = True
+        assert client.post("/benchmark").get_json() == {"status": "started"}
+
+    def test_one_at_a_time(self, client, karaoke):
+        _login(client)
+        karaoke.run_benchmark.return_value = False
+        assert client.post("/benchmark").get_json() == {"status": "already_running"}
+
+    def test_admins_only(self, client, karaoke):
+        assert client.post("/benchmark").status_code == 403
+        karaoke.run_benchmark.assert_not_called()

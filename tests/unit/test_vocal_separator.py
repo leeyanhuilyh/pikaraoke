@@ -1,6 +1,7 @@
 """Unit tests for vocal_separator module."""
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -15,8 +16,9 @@ from pikaraoke.lib.vocal_separator import (
     BACKGROUND,
     BEFORE_PLAY,
     OFF,
+    VOCALS_OFF_MARGIN_SECONDS,
     VocalSeparator,
-    _encode_mp3,
+    _encode_flac,
     stems_dir,
 )
 
@@ -39,8 +41,13 @@ def songs_dir(tmp_path):
 
 
 @pytest.fixture
-def separator(events, preferences, songs_dir):
-    return VocalSeparator(events=events, preferences=preferences, songs_dir=songs_dir)
+def separator(events, preferences, songs_dir, tmp_path):
+    return VocalSeparator(
+        events=events,
+        preferences=preferences,
+        songs_dir=songs_dir,
+        profile_path=str(tmp_path / "profile.json"),
+    )
 
 
 def make_song(songs_dir: str, name: str = "Artist - Song---dQw4w9WgXcQ.mp4") -> str:
@@ -50,13 +57,18 @@ def make_song(songs_dir: str, name: str = "Artist - Song---dQw4w9WgXcQ.mp4") -> 
     return path
 
 
-def write_cache(separator: VocalSeparator, song_path: str, fingerprint: dict | None = None) -> str:
+def write_cache(
+    separator: VocalSeparator,
+    song_path: str,
+    fingerprint: dict | None = None,
+    suffix: str = ".no_vocals.flac",
+) -> str:
     """Place a cached track and its fingerprint as a real separation would."""
     stat = os.stat(song_path)
     directory = stems_dir(separator._songs_dir)
     os.makedirs(directory, exist_ok=True)
     key = "dQw4w9WgXcQ"
-    track = os.path.join(directory, key + ".no_vocals.mp3")
+    track = os.path.join(directory, key + suffix)
     with open(track, "wb") as f:
         f.write(b"audio-bytes")
     with open(os.path.join(directory, key + ".json"), "w", encoding="utf-8") as f:
@@ -213,6 +225,113 @@ class TestProgress:
         assert separator.seconds_ready(make_song(songs_dir)) == 0
 
 
+def write_partial(separator: VocalSeparator, seconds: float) -> None:
+    os.makedirs(stems_dir(separator._songs_dir), exist_ok=True)
+    with open(partial_path(separator), "wb") as f:
+        f.write(b"\0" * int(PCM_BYTES_PER_SECOND * seconds))
+
+
+class TestSeparationRate:
+    @staticmethod
+    def _separating(separator, songs_dir, samples, now):
+        song = make_song(songs_dir)
+        separator._current = song
+        separator._progress.extend(samples)
+        patcher = patch("pikaraoke.lib.vocal_separator.time.monotonic", return_value=now)
+        return song, patcher
+
+    def test_seconds_separated_per_second_up_to_now(self, separator, songs_dir):
+        song, clock = self._separating(separator, songs_dir, [(100, 6), (106, 18)], now=112)
+        with clock:
+            assert separator.separation_rate(song) == 1.0
+
+    def test_a_stalled_separation_reads_as_slowing_down(self, separator, songs_dir):
+        song, clock = self._separating(separator, songs_dir, [(100, 6), (106, 18)], now=124)
+        with clock:
+            assert separator.separation_rate(song) == 0.5
+
+    def test_unknown_until_long_enough_to_judge(self, separator, songs_dir):
+        song, clock = self._separating(separator, songs_dir, [(100, 6), (103, 12)], now=104)
+        with clock:
+            assert separator.separation_rate(song) is None
+
+    def test_unknown_for_a_song_not_separating(self, separator, songs_dir):
+        _song, clock = self._separating(separator, songs_dir, [(100, 6), (106, 18)], now=112)
+        with clock:
+            assert separator.separation_rate(make_song(songs_dir, "B---bbbbbbbbbbb.mp4")) is None
+
+    def test_progress_notes_only_growth(self, separator, songs_dir):
+        separator._current = make_song(songs_dir)
+        write_partial(separator, 6)
+        # The track grows to 12s, then doesn't grow by the next poll.
+        sizes = iter([12, 12])
+
+        def poll(_seconds):
+            seconds = next(sizes, None)
+            if seconds is None:
+                raise StopIteration
+            write_partial(separator, seconds)
+
+        with patch("pikaraoke.lib.vocal_separator.sleep", side_effect=poll):
+            with pytest.raises(StopIteration):
+                separator._track_progress(partial_path(separator))
+
+        assert [seconds for _t, seconds in separator._progress] == [6, 12]
+
+
+class TestSecondsUntilVocalsOff:
+    """Whether the vocals-off track can be switched to without the song catching it up."""
+
+    @staticmethod
+    def _separating(separator, songs_dir, ready, rate):
+        song = make_song(songs_dir)
+        separator._current = song
+        write_partial(separator, ready)
+        return song, patch.object(separator, "separation_rate", return_value=rate)
+
+    def test_now_for_a_separated_song(self, separator, songs_dir):
+        song = make_song(songs_dir)
+        write_cache(separator, song)
+        assert separator.seconds_until_vocals_off(song, 100, 200) == 0
+
+    def test_now_once_far_enough_ahead_and_fast_enough(self, separator, songs_dir):
+        song, rate = self._separating(separator, songs_dir, ready=60, rate=3)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 30, 200) == 0
+
+    def test_too_early_to_tell_before_the_speed_is_known(self, separator, songs_dir):
+        song, rate = self._separating(separator, songs_dir, ready=12, rate=None)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 2, 200) == math.inf
+
+    def test_estimates_the_wait_while_still_catching_up(self, separator, songs_dir):
+        """At 3x it gains two seconds on the song every second it runs."""
+        song, rate = self._separating(separator, songs_dir, ready=20, rate=3)
+        with rate:
+            wait = separator.seconds_until_vocals_off(song, 15, 200)
+        assert wait == (VOCALS_OFF_MARGIN_SECONDS - 5) / 2
+
+    def test_never_when_the_song_would_catch_up_before_separation_ends(self, separator, songs_dir):
+        """Ahead now, but separating slower than the song plays: the player would run
+        into the end of the track partway through and freeze."""
+        song, rate = self._separating(separator, songs_dir, ready=60, rate=0.8)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 20, 240) is None
+
+    def test_slower_than_the_song_is_fine_when_it_finishes_first(self, separator, songs_dir):
+        song, rate = self._separating(separator, songs_dir, ready=200, rate=0.8)
+        with rate:
+            assert separator.seconds_until_vocals_off(song, 100, 240) == 0
+
+    def test_too_early_to_tell_for_a_song_waiting_its_turn(self, separator, songs_dir):
+        song = make_song(songs_dir)
+        separator._pending.append(song)
+        assert separator.seconds_until_vocals_off(song, 0, 200) == math.inf
+
+    def test_never_for_a_song_no_longer_being_separated(self, separator, songs_dir):
+        assert separator.seconds_until_vocals_off(make_song(songs_dir), 0, 200) is None
+
+
 class TestWaitForHeadStart:
     def test_returns_once_enough_is_separated(self, separator, songs_dir):
         song = make_song(songs_dir)
@@ -275,14 +394,14 @@ class TestSeparate:
         events.on("vocals_separated", lambda path, track: separated.append((path, track)))
         popen, _calls = self.fake_separator()
 
-        def fake_encode(pcm_path, mp3_path):
+        def fake_encode(pcm_path, flac_path):
             with open(pcm_path, "rb") as f:
                 assert f.read() == b"raw-backing-track"
-            with open(mp3_path, "wb") as f:
+            with open(flac_path, "wb") as f:
                 f.write(b"backing-track")
             return True
 
-        with patch("pikaraoke.lib.vocal_separator._encode_mp3", fake_encode):
+        with patch("pikaraoke.lib.vocal_separator._encode_flac", fake_encode):
             self.run_next(separator, song, popen)
 
         track = separator.cached_track(song)
@@ -321,7 +440,7 @@ class TestSeparate:
             separator._interrupted = True
             return popen(cmd, **kwargs)
 
-        with patch("pikaraoke.lib.vocal_separator._encode_mp3") as encode:
+        with patch("pikaraoke.lib.vocal_separator._encode_flac") as encode:
             self.run_next(separator, song, interrupted)
         encode.assert_not_called()
 
@@ -350,6 +469,122 @@ class TestSeparate:
         assert separator.partial_track(song) is None
 
 
+class TestProfile:
+    PROFILE = {"device": "cpu", "threads": 4, "speed": 3.0, "head_start_seconds": 6.5}
+
+    @staticmethod
+    def _separator(events, preferences, songs_dir, path):
+        return VocalSeparator(events, preferences, songs_dir, profile_path=str(path))
+
+    def test_none_before_any_benchmark(self, separator):
+        assert separator.profile is None
+
+    def test_a_saved_profile_is_read_back_by_the_next_start(
+        self, events, preferences, songs_dir, tmp_path
+    ):
+        path = tmp_path / "profile.json"
+        self._separator(events, preferences, songs_dir, path)._save_profile(self.PROFILE)
+        assert self._separator(events, preferences, songs_dir, path).profile == self.PROFILE
+
+    @pytest.mark.parametrize("content", ["not json", '{"device": "cpu"}'])
+    def test_an_unusable_profile_counts_as_none(
+        self, events, preferences, songs_dir, tmp_path, content
+    ):
+        path = tmp_path / "profile.json"
+        path.write_text(content)
+        assert self._separator(events, preferences, songs_dir, path).profile is None
+
+    def test_separation_runs_with_the_profiles_setup(self, separator, songs_dir):
+        separator._profile = dict(self.PROFILE, device="gpu")
+        song = make_song(songs_dir)
+        popen, calls = TestSeparate.fake_separator(returncode=1)
+        TestSeparate.run_next(separator, song, popen)
+        cmd = calls[0]
+        assert cmd[cmd.index("--device") + 1] == "gpu"
+        assert cmd[cmd.index("--threads") + 1] == "4"
+
+    def test_a_finished_separation_is_averaged_into_the_remembered_speed(self, separator):
+        separator._profile = dict(self.PROFILE)
+        separator._remember_speed(50, 10)
+        assert separator.profile["speed"] == 4.0
+
+    def test_remembered_speed_stands_in_until_the_songs_own_is_known(self, separator, songs_dir):
+        """Discounted, since other work can make this song slower than the last."""
+        separator._profile = dict(self.PROFILE)
+        song = make_song(songs_dir)
+        separator._current = song
+        assert separator.separation_rate(song) == pytest.approx(3.0 * 0.8)
+
+    def test_a_legacy_mp3_track_is_still_used(self, separator, songs_dir):
+        """Songs separated before the switch to FLAC aren't separated again."""
+        song = make_song(songs_dir)
+        track = write_cache(separator, song, suffix=".no_vocals.mp3")
+        assert separator.cached_track(song) == track
+
+
+class TestBenchmark:
+    RESULT = {"device": "cpu", "threads": 4, "speed": 3.0, "head_start_seconds": 6.5}
+
+    @staticmethod
+    def _popen(stdout):
+        process = MagicMock()
+        process.communicate.return_value = (stdout, "")
+        process.returncode = 0
+        return MagicMock(return_value=process)
+
+    def _run(self, separator, stdout, song=None):
+        popen = self._popen(stdout)
+        result = MagicMock()
+        with patch("pikaraoke.lib.vocal_separator.subprocess.Popen", popen):
+            with patch("pikaraoke.lib.vocal_separator.lower_priority"):
+                separator._run_benchmark(song, 12, result)
+        return popen.call_args.args[0], result.set.call_args.args[0]
+
+    def test_keeps_what_the_benchmark_found(self, separator):
+        cmd, found = self._run(separator, "Downloading\n" + json.dumps(self.RESULT))
+        assert found["speed"] == 3.0
+        assert separator.profile == found
+        assert cmd[1:4] == ["-m", "pikaraoke.lib.mdx", "--benchmark"]
+        assert cmd[cmd.index("--seconds") + 1] == "12"
+
+    def test_times_the_song_it_is_given(self, separator, songs_dir):
+        song = make_song(songs_dir)
+        cmd, _found = self._run(separator, json.dumps(self.RESULT), song)
+        assert cmd[4] == song
+
+    def test_a_failed_benchmark_changes_nothing(self, separator):
+        _cmd, found = self._run(separator, "")
+        assert found is None
+        assert separator.profile is None
+
+    def test_the_worker_benchmarks_before_the_first_separation(self, separator, songs_dir):
+        separator._pending = [make_song(songs_dir)]
+        order = []
+        with patch.object(
+            separator, "_run_benchmark", side_effect=lambda *a: order.append("benchmark")
+        ):
+            with patch.object(separator, "_separate_next", side_effect=StopIteration):
+                with pytest.raises(StopIteration):
+                    separator._process_queue()
+        assert order == ["benchmark"]
+
+    def test_an_asked_for_benchmark_goes_ahead_of_waiting_songs(self, separator, songs_dir):
+        separator._profile = dict(self.RESULT)
+        separator._pending = [make_song(songs_dir)]
+        result = separator.benchmark("/songs/test.mp4")
+        ran = []
+
+        def run(song, seconds, res):
+            ran.append(song)
+            assert res is result
+
+        with patch.object(separator, "_run_benchmark", side_effect=run):
+            with patch.object(separator, "_separate_next", side_effect=StopIteration):
+                with pytest.raises(StopIteration):
+                    separator._process_queue()
+        assert ran == ["/songs/test.mp4"]
+
+
 class TestSweepPartials:
     def test_deletes_partial_tracks_no_longer_being_written(self, separator, songs_dir):
         separating = make_song(songs_dir)
@@ -373,25 +608,26 @@ class TestSweepPartials:
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs a real ffmpeg")
-class TestEncodeMp3:
-    def test_encoded_track_decodes_to_the_same_length_as_the_source(self, tmp_path):
-        """An mp3 encoder that doesn't record its 1105-sample delay leaves the track
-        25ms late, which is an audible jump when toggling vocals against the original."""
+class TestEncodeFlac:
+    def test_encoded_track_decodes_to_exactly_the_source(self, tmp_path):
+        """Lossless and sample-aligned, so the vocals-off tracks rendered from it line
+        up with the original and lose nothing."""
         pcm = str(tmp_path / "in.pcm")
-        mp3 = str(tmp_path / "out.mp3")
+        flac = str(tmp_path / "out.flac")
         subprocess.run(
             ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=3:r=44100"]
             + ["-ac", "2", "-f", "s16le", pcm],
             check=True,
         )
-        assert _encode_mp3(pcm, mp3)
+        assert _encode_flac(pcm, flac)
 
         decoded = subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", mp3, "-f", "s16le", "-ac", "2", "-"],
+            ["ffmpeg", "-v", "error", "-i", flac, "-f", "s16le", "-ac", "2", "-"],
             capture_output=True,
             check=True,
         ).stdout
-        assert abs(len(decoded) // 4 - os.path.getsize(pcm) // 4) < 10
+        with open(pcm, "rb") as f:
+            assert decoded == f.read()
 
     def test_reports_failure_for_a_missing_input(self, tmp_path):
-        assert not _encode_mp3(str(tmp_path / "missing.pcm"), str(tmp_path / "out.mp3"))
+        assert not _encode_flac(str(tmp_path / "missing.pcm"), str(tmp_path / "out.flac"))

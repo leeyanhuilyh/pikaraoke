@@ -85,6 +85,22 @@ def sync_library():
     return jsonify({"status": "already_syncing"})
 
 
+@admin_bp.route("/separation_profile")
+@answers_json
+def separation_profile():
+    """What the separation benchmark found on this computer, or null before one has run."""
+    k = get_karaoke_instance()
+    return jsonify({"profile": k.vocal_separator.profile, "benchmarking": k.benchmarking})
+
+
+@admin_bp.route("/benchmark", methods=["POST"])
+@answers_json
+def benchmark():
+    """Time vocal separation with the test song, then play it."""
+    k = get_karaoke_instance()
+    return jsonify({"status": "started" if k.run_benchmark() else "already_running"})
+
+
 def _announce_halt(cmd: int, message: str) -> Response:
     """Tell every screen in the room, then halt once the page has rendered."""
     k = get_karaoke_instance()
