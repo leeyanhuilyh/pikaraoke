@@ -86,4 +86,15 @@ PRs must include a test plan: a minimal checklist targeting only the changes mad
 
 ## Features to add (leeyanhuilyh fork)
 
-Refer to .claude/requirements.md for the features to be added by leeyanhuilyh. That document will contain features planned, user stories, requirements, and progress for each feature. This repo is forked from v1.23.0 (commit ded036a) of the publicly released PiKaraoke. leeyanhuilyh fork versions will follow the convention v1.23.0+yh.N, where N is an incrementing version number. When updating the progress for each feature, keep the write-up concise, it should only be at max 1 paragraph.
+Refer to .claude/requirements.md for the features to be added by leeyanhuilyh. That document will contain features planned, user stories, requirements, and stage of implementation for each feature. To update progress of requirements, please update the section of Stage of Implementation, then update .claude/progress.md, which contains a more detailed progress writeup of the requirement. Upon the merge of a PR, please update these documents with their progress.
+
+When updating the progress for each feature, keep the write-up concise, it should only be at max 1 paragraph.
+
+## Versioning (leeyanhuilyh fork)
+
+This repo is forked from v1.23.0 (commit ded036a) of the publicly released PiKaraoke. Fork versions follow `<PiKaraoke release>+yh.N`, for example `1.23.0+yh.1`.
+
+- `pikaraoke/version.py` is the only place to edit the version. `pyproject.toml` reads it from there.
+- N goes up by 1 in each PR to `master`, and never resets.
+- The PiKaraoke release number changes only when one of its releases is merged into the fork, so merge upstream at a release, not between releases. For example, `1.23.0+yh.7` becomes `1.24.0+yh.8`.
+- PyPI and Docker Hub do not accept the `+`, so publishing there would need another format.

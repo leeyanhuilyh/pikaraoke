@@ -1174,7 +1174,6 @@ wheels = [
 
 [[package]]
 name = "pikaraoke"
-version = "1.23.0"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },

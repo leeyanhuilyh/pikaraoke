@@ -15,6 +15,7 @@ docker-compose.yml
 .coverage
 .claude/*
 !.claude/requirements.md
+!.claude/progress.md
 /logs
 
 # Compiled translation files (generated from .po files at startup)
