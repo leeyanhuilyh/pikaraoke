@@ -34,7 +34,6 @@ console.log("state", JSON.stringify((await np()).lyrics));
 await until(13); await page.screenshot({ path: `${out}/karaoke-13s.png` });
 await remote.screenshot({ path: `${out}/remote.png`, fullPage: true });
 await until(20.3); await page.screenshot({ path: `${out}/karaoke-20s.png` });
-await load("karaoke");
 await remote.click('#lyrics-modes [data-mode="side"]'); await sleep(400);
 console.log("mode after pressing Side:", await page.evaluate(() => document.getElementById("lyrics").dataset.mode), "- pressed at", (await t()).toFixed(1));
 await page.screenshot({ path: `${out}/side-early.png` });
@@ -51,11 +50,10 @@ const known = steps.find((s) => s[3] !== null);
 console.log(`scroll: ${steps.length} looks, fastest ${worst.toFixed(1)} px/s, end of singing known at ${known?.[0]}s as ${known?.[3]}s`);
 steps.filter((_, i) => i % 12 === 0).forEach((s) => console.log("   ", ...s));
 await page.screenshot({ path: `${out}/side-45s.png` });
-await load("side");
-await remote.click('#lyrics-modes [data-mode="off"]'); await sleep(400);
-await load("off");
-await page.screenshot({ path: `${out}/off.png` });
-await remote.click('#lyrics-modes [data-mode="side"]');
+const press = async (mode) => { await remote.click(`#lyrics-modes [data-mode="${mode}"]`); await sleep(500); };
+for (const mode of ["off", "karaoke", "side", "off", "karaoke", "side"]) { await press(mode); await load(mode, 3200); }
+await press("off"); await page.screenshot({ path: `${out}/off.png` });
+await press("side");
 await until(74); console.log("at the end of the singing", await t(), await page.evaluate(() => lyricsDisplay.scroll.progress)); await page.screenshot({ path: `${out}/side-74s.png` });
 await remote.click('#lyrics-modes [data-mode="karaoke"]');
 await post("/skip"); await sleep(1500);
@@ -63,6 +61,7 @@ console.log("after skip: mode", await page.evaluate(() => document.getElementByI
 // The same lyrics as an .ass file, through the subtitle engine the app already has
 await enqueue("Subtitles---ccccccccccc.mp4");
 for (let i = 0; i < 60; i++) { if ((await np()).now_playing?.includes("Subtitles")) break; await sleep(1000); }
-await until(1); await until(16); await page.screenshot({ path: `${out}/ass.png` }); await load("same lyrics as .ass");
+await until(1); await until(16); await page.screenshot({ path: `${out}/ass.png` }); await press("off"); await until(32); for (let i = 0; i < 2; i++) await load("same lyrics as .ass", 3200);
+await page.setViewportSize({ width: 1920, height: 1080 }); await sleep(500);
 console.log("errors:", errors.length ? errors.slice(0, 10) : "none");
 await browser.close();

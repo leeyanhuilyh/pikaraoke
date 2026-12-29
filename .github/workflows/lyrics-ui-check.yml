@@ -3,7 +3,7 @@ on:
   push:
     branches: [lyrics-live-check]
 permissions:
-  contents: read
+  contents: write
 jobs:
   ui:
     runs-on: windows-latest
@@ -37,11 +37,5 @@ jobs:
         Select-String -Path app.log -Pattern "Lyrics|LRCLIB|Traceback|ERROR|lyrics|MonkeyPatch" | ForEach-Object { $_.Line }
         dir "$songs\.lyrics"
         taskkill.exe /T /F /PID $proc.Id | Out-Null
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: shots
-        path: |
-          shots
-          app.log
-        retention-days: 3
+        git config user.name github-actions; git config user.email github-actions@github.com
+        copy app.log shots\app.log; git add -f shots; git commit -qm "chore: screenshots"; git push -q origin HEAD:lyrics-live-check
