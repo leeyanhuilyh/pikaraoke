@@ -49,6 +49,7 @@ class TestQueries:
                 "【HD】周深 - 大魚 [歌詞字幕][動畫電影《大魚海棠》印象曲][完整高清音質] (Zhou Shen)",
                 "周深 大魚",
             ),
+            ("蕭敬騰 王妃-華納official HQ官方版MV", "蕭敬騰 王妃"),
             ("五月天   突然好想你    歌詞版", "五月天 突然好想你"),
             ("陳奕迅 Eason Chan《十年(國) [OT : 明年今日]》[Official MV]", "陳奕迅 十年"),
             ("李榮浩 Li Ronghao ⧸ 李白【歌詞】", "李榮浩 李白"),
@@ -118,6 +119,8 @@ class TestMatch:
             ),
             ("Lady Gaga, Bradley Cooper - Shallow", "Shallow", "Lady Gaga & Bradley Cooper"),
             ("The Beatles - Hey Jude", "Hey Jude", "Beatles"),
+            ("Adele - Hello (Official Video)", "Adele - Hello (Official Music Video)", "Adele"),
+            ("張宇 - 雨一直下", "雨一直下 - 張宇", "張宇"),
             ("Simon and Garfunkel - Cecilia", "Cecilia", "Simon & Garfunkel"),
             ("宇多田ヒカル - First Love", "First Love", "宇多田ヒカル"),
             ("아이유 IU - 좋은 날 Good Day MV", "좋은 날", "아이유"),
@@ -138,6 +141,9 @@ class TestMatch:
             ("Let It Go (Idina Menzel)", "Let It Go", "Demi Lovato"),
             # The English half of a title is shared by unrelated songs
             ("周杰倫 Jay Chou【告白氣球 Love Confession】", "Love Confession", "Ruben"),
+            # Nor is the artist in front of it the title
+            ("倩女幽魂 - 张国荣", "张国荣 - 共您别离", "张国荣"),
+            ("Adele - Hello", "Adele - Skyfall", "Adele"),
             # A title is not its own artist
             ("告白氣球 - 蔡依林", "告白气球", "告白气球"),
         ],
