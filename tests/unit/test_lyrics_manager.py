@@ -148,6 +148,13 @@ class TestFetch:
         assert own.read_text(encoding="utf-8") == "[00:01.00] 我的"
         assert manager.get(song)["plain"] == "我的"
 
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "gb18030"])
+    def test_reads_the_users_own_file(self, manager, song, songs_dir, encoding):
+        own = songs_dir / FILE.replace(".mp4", ".lrc")
+        own.write_text("第一行\n第二行", encoding=encoding)
+        lyrics = manager.get(song)
+        assert (lyrics["synced"], lyrics["plain"]) == (None, "第一行\n第二行")
+
     def test_remembers_not_found_for_a_while(self, manager, song):
         lrclib = FakeLrclib([])
         fetch(manager, song, lrclib)
