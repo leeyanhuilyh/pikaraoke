@@ -28,10 +28,10 @@ Pre-rendered audio-track switching (the approach merged from audio-track-switch-
 
 #### Stage of Implementation
 
-[ ] POC
-[ ] Functional Testing
-[ ] Optimisation
-[ ] Implemented
+- [ ] POC
+- [ ] Functional Testing
+- [ ] Optimisation
+- [X] Implemented
 
 ### Vocal track toggle
 
@@ -62,10 +62,10 @@ Implements vocal reduction via ffmpeg's stereotools center-channel-cancellation 
 
 #### Stage of Implementation
 
-[ ] POC
-[ ] Functional Testing
-[ ] Optimisation
-[ ] Implemented
+- [ ] POC
+- [ ] Functional Testing
+- [ ] Optimisation
+- [X] Implemented
 
 ### Lyrics display
 
@@ -103,7 +103,7 @@ Note: through testing, the non-vocal track obtained after vocal separation can b
 
 #### Stage of Implementation
 
-[ ] POC
-[ ] Functional Testing
-[ ] Optimisation
-[ ] Implemented
+- [X] POC
+- [ ] Functional Testing
+- [ ] Optimisation
+- [ ] Implemented
