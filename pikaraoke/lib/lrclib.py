@@ -3,8 +3,6 @@
 import random
 import time
 
-import requests
-
 from pikaraoke.lib.lyrics_matcher import LyricsResult
 from pikaraoke.version import __version__
 
@@ -49,6 +47,9 @@ class Lrclib:
         ]
 
     def _get(self, query: str) -> list[dict]:
+        # Imported late: this module loads before gevent patches ssl, which requests uses.
+        import requests
+
         if time.monotonic() < self._paused_until:
             raise LrclibUnavailable("paused after a failure")
         wait = self._last_request + REQUEST_INTERVAL_SECONDS - time.monotonic()

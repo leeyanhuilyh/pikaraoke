@@ -2,6 +2,7 @@
 
 import threading
 from pathlib import Path, PurePath
+from unittest.mock import MagicMock
 from urllib.parse import quote
 
 import pytest
@@ -243,6 +244,8 @@ class MockKaraoke:
         self.playback_controller = MockPlaybackController()
         self._playback_lock = threading.Lock()
         self.play_history = MockPlayHistory()
+        self.lyrics_display = MagicMock()
+        self.lyrics_display.state.return_value = None
         self.volume = 0.85
         self.running = True
         self.now_playing_notification = None

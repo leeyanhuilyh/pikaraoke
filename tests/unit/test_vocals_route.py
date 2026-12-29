@@ -1,4 +1,4 @@
-"""The /vocals route, which switches the playing song's vocals on or off."""
+"""The /vocals and /lyrics routes, which change how the playing song is performed."""
 
 from unittest.mock import MagicMock, patch
 
@@ -48,3 +48,15 @@ def test_anything_but_on_or_off_is_rejected(client, karaoke, state):
 
     assert response.status_code in (400, 404)
     karaoke.set_vocals.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["karaoke", "side", "off"])
+def test_lyrics_mode(client, karaoke, mode):
+    client.post(f"/lyrics/{mode}")
+
+    karaoke.lyrics_display.set_mode.assert_called_once_with(mode)
+
+
+def test_unknown_lyrics_mode_is_rejected(client, karaoke):
+    assert client.post("/lyrics/sideways").status_code == 400
+    karaoke.lyrics_display.set_mode.assert_not_called()

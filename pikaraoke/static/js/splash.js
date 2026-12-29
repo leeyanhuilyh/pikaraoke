@@ -4,6 +4,8 @@ let mouseTimer = null;
 let cursorVisible = false;
 let nowPlaying = {};
 let octopusInstance = null;
+let currentSubtitleUrl = null;
+let lyricsDisplay = null;
 let showMenu = false;
 let menuButtonVisible = false;
 let autoplayConfirmed = false;
@@ -321,13 +323,18 @@ const handleNowPlayingUpdate = (np) => {
 
   const video = getVideoPlayer();
 
-  // Setup ASS subtitle file if found
+  lyricsDisplay ??= new LyricsDisplay(document.getElementById("lyrics"), video);
+  lyricsDisplay.update(np).catch((e) => console.error("Could not show the lyrics:", e));
+
+  // Setup ASS subtitle file if found, once per song rather than on every update
   const subtitleUrl = np.now_playing_subtitle_url;
-  if (octopusInstance) {
+  const subtitleChanged = subtitleUrl !== currentSubtitleUrl;
+  currentSubtitleUrl = subtitleUrl;
+  if (octopusInstance && subtitleChanged) {
     octopusInstance.dispose();
     octopusInstance = null;
   }
-  if (subtitleUrl && video) {
+  if (subtitleUrl && subtitleChanged && video) {
     const options = {
       video: video,
       subUrl: subtitleUrl,
