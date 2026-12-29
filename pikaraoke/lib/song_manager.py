@@ -18,6 +18,7 @@ from pikaraoke.lib.metadata_parser import (
 from pikaraoke.lib.song_list import SongList
 
 if TYPE_CHECKING:
+    from pikaraoke.lib.lyrics_manager import LyricsManager
     from pikaraoke.lib.vocal_separator import VocalSeparator
 
 
@@ -68,6 +69,7 @@ class SongManager:
         events: EventSystem,
         get_title_tidy: Callable[[], bool] | None = None,
         vocal_separator: "VocalSeparator | None" = None,
+        lyrics: "LyricsManager | None" = None,
     ) -> None:
         self.download_path = download_path
         self.songs = SongList()
@@ -75,6 +77,7 @@ class SongManager:
         self._events = events
         self._get_title_tidy = get_title_tidy
         self._vocal_separator = vocal_separator
+        self._lyrics = lyrics
         self._index: list[tuple[str, str]] = []  # (accent-folded raw filename key, path)
         self._index_version: int | None = None
         self._folders: dict[str, list[str]] = {}  # folder key -> immediate subfolder names
@@ -253,7 +256,7 @@ class SongManager:
         return [path for _, path in self._scoped_index(folder)]
 
     def _get_companion_files(self, song_path: str) -> list[str]:
-        """Return paths to companion files (.cdg, .ass) that exist alongside a song."""
+        """Return paths to companion files (.cdg, .ass, .lrc) that exist alongside a song."""
         dirpath = os.path.dirname(song_path)
         base = os.path.splitext(os.path.basename(song_path))[0]
         try:
@@ -264,7 +267,7 @@ class SongManager:
         companions = []
         for f in files:
             f_base, f_ext = os.path.splitext(f)
-            if f_base.lower() == base_lower and f_ext.lower() in (".cdg", ".ass"):
+            if f_base.lower() == base_lower and f_ext.lower() in (".cdg", ".ass", ".lrc"):
                 companions.append(os.path.join(dirpath, f))
         return companions
 
@@ -281,6 +284,8 @@ class SongManager:
         # stems directory rather than beside the song, so it is not a companion.
         if self._vocal_separator:
             self._vocal_separator.remove_cached(song_path)
+        if self._lyrics:
+            self._lyrics.remove(song_path)
         self.songs.remove(song_path)
         self._db.delete_by_path(song_path)
 
@@ -319,6 +324,8 @@ class SongManager:
         for companion in companions:
             companion_ext = os.path.splitext(companion)[1]
             _rename_path(companion, os.path.join(dirpath, new_name + companion_ext))
+        if self._lyrics:
+            self._lyrics.move(song_path, new_path)
         self.songs.rename(song_path, new_path)
         self._db.update_path(song_path, new_path)
         # A rename is the user correcting the name, not a display preference, so

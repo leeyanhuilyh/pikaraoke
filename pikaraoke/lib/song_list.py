@@ -10,6 +10,8 @@ from collections.abc import Iterator
 # with the library, in a dot-directory the scanner skips: they are .mp3 files
 # and would otherwise be indexed as songs of their own.
 STEMS_DIR_NAME = ".stems"
+# Fetched lyrics, kept the same way, one file per song.
+LYRICS_DIR_NAME = ".lyrics"
 
 
 class SongList:
