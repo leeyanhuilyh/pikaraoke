@@ -31,6 +31,7 @@ from pikaraoke.lib.get_platform import (
 from pikaraoke.lib.karaoke_database import KaraokeDatabase
 from pikaraoke.lib.keep_awake import KeepAwake
 from pikaraoke.lib.library_scanner import LibraryScanner, ScanResult
+from pikaraoke.lib.lyrics_display import LyricsDisplay
 from pikaraoke.lib.lyrics_manager import LyricsManager
 from pikaraoke.lib.network import get_ip
 from pikaraoke.lib.play_history_manager import PlayHistoryManager
@@ -62,7 +63,6 @@ VOCALS_OFF_PAUSE_MAX_SECONDS = 20
 BENCHMARK_VIDEO_ID = "_PpoLowlXzE"
 BENCHMARK_URL = f"https://www.youtube.com/watch?v={BENCHMARK_VIDEO_ID}"
 BENCHMARK_DOWNLOAD_TIMEOUT_SECONDS = 600
-
 
 # Can hold a login, so their values stay out of the log.
 PRIVATE_SETTINGS = ("youtubedl_proxy", "additional_ytdl_args")
@@ -328,6 +328,9 @@ class Karaoke:
         # is what turns its vocals button on.
         self.events.on("vocals_separated", lambda *_: self.update_now_playing_socket())
         self.events.on("vocals_separating", lambda *_: self.update_now_playing_socket())
+        self.lyrics_display = LyricsDisplay(
+            self.events, self.lyrics, self.playback_controller, self.vocal_separator
+        )
         self._relay_to_browser("sync_started")
         self._relay_to_browser("sync_finished")
 
@@ -827,6 +830,7 @@ class Karaoke:
             "next_user": next_song["user"] if next_song else None,
             "volume": self.volume,
             "separating": self.separating_title,
+            "lyrics": self.lyrics_display.state(),
             # The splash screen never reloads, so the session name rides this
             # payload rather than being rendered once at page load.
             "session_name": self.play_history.get_current_session_name(),

@@ -1,0 +1,68 @@
+/* The lyrics over the video on the splash screen, see js/lyrics.js */
+@font-face {
+  font-family: "Lyrics fallback";
+  src: url("fonts/DroidSansFallback.ttf");
+}
+#lyrics {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: white;
+  /* The system's own font first, and ours for a computer that has none for Chinese. */
+  font-family: "Segoe UI", "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC",
+    "Lyrics fallback", sans-serif;
+  font-weight: bold;
+}
+#lyrics[data-mode="off"],
+#lyrics:not([data-mode="karaoke"]) #lyrics-karaoke,
+#lyrics:not([data-mode="side"]) #lyrics-side {
+  display: none;
+}
+#lyrics-karaoke {
+  font-size: min(7.2vh, 4.4vw);
+}
+/* Clear of the QR code and "Up next" in the bottom corners. */
+.lyrics-line {
+  position: absolute;
+  line-height: 1.25;
+  white-space: pre;
+}
+.lyrics-line:nth-child(1) {
+  left: 5vw;
+  bottom: calc(19vh + 1.4em);
+}
+.lyrics-line:nth-child(2) {
+  right: 5vw;
+  bottom: 19vh;
+}
+.lyrics-words,
+.lyrics-fill {
+  -webkit-text-stroke: 0.14em black;
+  paint-order: stroke fill;
+}
+.lyrics-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: cyan;
+  clip-path: inset(0 100% 0 0);
+}
+#lyrics-side {
+  position: absolute;
+  right: 0;
+  top: 14vh;
+  bottom: 19vh;
+  width: 34vw;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.65);
+}
+#lyrics-side-text {
+  padding: 1.5vh 1.5vw;
+  font-size: min(3.6vh, 2vw);
+  line-height: 1.5;
+  will-change: transform;
+}
+#lyrics-side-text p {
+  overflow-wrap: anywhere;
+}

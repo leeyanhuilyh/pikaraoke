@@ -43,6 +43,17 @@
 		$("#vocals-hint").toggle(!np.vocals_switchable && currentVocals);
 	}
 
+	function renderLyrics(np) {
+		var lyrics = np.lyrics;
+		$("#lyrics-modes button").each(function () {
+			var mode = $(this).data("mode");
+			$(this)
+				.toggleClass("is-success", !!lyrics && lyrics.mode === mode)
+				.prop("disabled", !lyrics || (mode === "karaoke" && !lyrics.has_times));
+		});
+		$("#lyrics-hint").toggle(!lyrics);
+	}
+
 	function loadNowPlaying() {
 		console.log("Loading now playing data");
 		$.get('{{ url_for("now_playing.now_playing") }}', function (data) {
@@ -85,6 +96,7 @@
 		currentTranspose = np.now_playing_transpose || 0;
 		renderTranspose();
 		renderVocals(np);
+		renderLyrics(np);
 
 		// set the volume slider to the current volume
 		if (np.volume != volume) {
@@ -131,6 +143,10 @@
 
 		$("#vocals-toggle").click(function () {
 			$.post(window.pikaraokeConfig.basePath + "/vocals/" + (currentVocals ? "off" : "on"));
+		});
+
+		$("#lyrics-modes button").click(function () {
+			$.post(window.pikaraokeConfig.basePath + "/lyrics/" + $(this).data("mode"));
 		});
 
 		$("#pause-resume").click(function () {
@@ -334,6 +350,22 @@
 	{# MSG: Hint under the vocals button while the song's vocals are still being separated from the music. #}
 	<p id="vocals-hint" class="is-size-7" style="display: none">{% trans %}Separating vocals, available shortly...{% endtrans %}</p>
 	{% endif %}
+
+	<hr />
+	<div class="is-flex" style="align-items: center; justify-content: space-between">
+		{# MSG: Title of a control to choose how the playing song's lyrics are shown on the TV. #}
+		<h4 style="margin: 0">{% trans %}Lyrics{% endtrans %}</h4>
+		<div id="lyrics-modes" class="buttons has-addons" style="margin: 0">
+			{# MSG: Button that shows the lyrics over the video, two lines at a time, filling in as they are sung. #}
+			<button class="button is-rounded" data-mode="karaoke" disabled>{% trans %}In time{% endtrans %}</button>
+			{# MSG: Button that shows all the lyrics on the right side of the TV, scrolling along with the song. #}
+			<button class="button is-rounded" data-mode="side" disabled>{% trans %}Side{% endtrans %}</button>
+			{# MSG: Button that hides the lyrics. #}
+			<button class="button is-rounded" data-mode="off" disabled>{% trans %}Off{% endtrans %}</button>
+		</div>
+	</div>
+	{# MSG: Hint under the lyrics buttons when no lyrics were found for the playing song, or not yet. #}
+	<p id="lyrics-hint" class="is-size-7" style="display: none">{% trans %}No lyrics found for this song{% endtrans %}</p>
 
 	{% if mic_available %}
 	<div id="mic-live-panel" style="display: none">
