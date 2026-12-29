@@ -26,6 +26,13 @@ Restart-based: transpose requeues the current song with the new pitch and resume
 
 Pre-rendered audio-track switching (the approach merged from audio-track-switch-poc) made usable on a Raspberry Pi 4. Every key in +/-6 is rendered as its own audio-only HLS rendition, shifted by resampling plus atempo and encoded as 16-bit FLAC, about 30x faster than playback on a Pi 4 against 6x for the rubberband + AAC it replaces. Renders are paced: one runs at a time, each kept just ahead of the playhead and frozen otherwise, every key made switchable before any builds extra lead. On device, song start takes about 2s, nearby keys switch near-instantly and the furthest within a few seconds, meeting the 5-second requirement. FLAC costs about 430MB per five-minute song across all keys, so on a 2GB Pi whose /tmp is RAM-backed the app should be started with TMPDIR on disk. Measurements along the way ruled out storage speed (SSD vs microSD made no difference) and rubberband tuning as levers.
 
+#### Stage of Implementation
+
+[ ] POC
+[ ] Functional Testing
+[ ] Optimisation
+[ ] Implemented
+
 ### Vocal track toggle
 
 #### User story
@@ -53,6 +60,13 @@ Branched from demucs-vocal-separation, which stays as the working Demucs version
 
 Implements vocal reduction via ffmpeg's stereotools center-channel-cancellation filter (mode 10), wired through the same restart-and-resume mechanism as transpose, with a shared `_restart_current_with` helper so toggling one setting preserves the other. Explicitly labelled experimental in the UI: this is phase cancellation, not source separation, so it also attenuates other centered instruments and does nothing for off-center vocals - quality varies by song. Already has a `videoLoadGeneration` guard in splash.js against stale timers/events from a superseded video load, a race class also found (and fixed differently) on pitch-resume-position, but has not received that branch's other restart-related fixes (freeze-frame, stale-position races, subtitle-dispose guard), so likely shares some of the same failure modes. Not tested hands-on this session.
 
+#### Stage of Implementation
+
+[ ] POC
+[ ] Functional Testing
+[ ] Optimisation
+[ ] Implemented
+
 ### Lyrics display
 
 #### User story
@@ -60,10 +74,36 @@ Implements vocal reduction via ffmpeg's stereotools center-channel-cancellation 
 - User should see lyrics for the song show up on screen at the right point in the track (or slightly before the words are sung)
 - User should see both the current line and next line of the song
 - Lyrics should show up on the left and right of the screen, similar to how it is in karaoke screens
+- In cases where karaoke-style lyrics do not sync, lyrics can be shown on the side of the screen.
 
 #### Functional requirements
 
 - Lyrics display should be synced up to when the singer actually starts singing
 - If lyrics file doesn't exist in local database, it needs to be fetched and synced up to the track
+- As one of the unique selling points of the app is that it allows different versions of songs (eg. live concert, covers, acoustic versions, etc.), it is expected that the lyrics do not sync well to the version of the song. In such cases, semi-static lyrics can be shown on the side of the screen.
+  - Best case scenario is for the lyrics to scroll along with the music. We can use soundwave amplitudes of the vocal track to figure out the start and end of the track and scroll the lyrics accordingly.
+
 
 #### Progress
+
+### Vocal and Instrumental Track Volume Control
+
+Note: through testing, the non-vocal track obtained after vocal separation can be quite soft (I don't think it's the fault of the vocal separation module).
+
+#### User story
+
+- User wants to have vocal track at softer volume as a guide to know the key to sing in
+- User wants to increase volume of instrumental track to have more confidence in their voice
+- User wants to decrease volume of instrumental track to have their voice be louder
+
+#### Functional requirements
+
+- Volumes of both vocal and non-vocal tracks should be controllable
+- Both tracks should be well synchronised
+
+#### Stage of Implementation
+
+[ ] POC
+[ ] Functional Testing
+[ ] Optimisation
+[ ] Implemented
